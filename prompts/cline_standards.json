@@ -1,0 +1,24 @@
+{
+  "version": "1.0",
+  "last_updated": "2025-12-08T15:11:17.110853",
+  "rules": [
+    "Generate comprehensive documentation",
+    "Use clear and concise language",
+    "Include code examples where applicable",
+    "Follow markdown best practices",
+    "Document all public APIs and functions"
+  ],
+  "prompts": {
+    "readme": "Generate a comprehensive README.md file that includes installation instructions, usage examples, project structure, and contributing guidelines.",
+    "codeflow": "Analyze the codebase and document the code flow, execution patterns, and component interactions.",
+    "architecture": "Document the system architecture, including components, technology stack, and design patterns.",
+    "api_documentation": "Generate complete API documentation with endpoints, request/response examples, and authentication details.",
+    "setup_guide": "Create a detailed setup guide with prerequisites, installation steps, configuration, and troubleshooting."
+  },
+  "settings": {
+    "include_code_examples": true,
+    "include_diagrams": true,
+    "detail_level": "comprehensive",
+    "language": "en"
+  }
+}

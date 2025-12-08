@@ -1,10 +1,13 @@
 """
-Backend module for Manager Review Dashboard
-This is a placeholder module - implement actual data retrieval logic here
+Backend module for Documentation Review Dashboard
+Handles documentation generation, management, and review workflows
 """
 from datetime import datetime, timedelta
 import json
 import os
+import subprocess
+import shutil
+from pathlib import Path
 
 # Try to import and load environment variables
 try:
@@ -14,539 +17,506 @@ except ImportError:
     print("Warning: python-dotenv not installed. Environment variables from .env file won't be loaded.")
     pass
 
-# Try to import OpenAI
-try:
-    from openai import OpenAI
-    OPENAI_AVAILABLE = True
-except ImportError:
-    print("Warning: openai package not installed. LLM features will be disabled.")
-    OpenAI = None
-    OPENAI_AVAILABLE = False
-
-# Initialize OpenAI client
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-openai_client = None
-if OPENAI_AVAILABLE and OPENAI_API_KEY:
-    try:
-        openai_client = OpenAI(api_key=OPENAI_API_KEY)
-    except Exception as e:
-        print(f"Warning: Could not initialize OpenAI client: {e}")
-
+# Directory for storing generated documentation
+DOCS_DIR = "docs"
+# Directory for storing codebase uploads
+UPLOADS_DIR = "uploads"
+# Directory for storing cline prompt standards
+PROMPTS_DIR = "prompts"
 # Directory for storing recommendations
 RECOMMENDATIONS_DIR = "recommendations"
-# Directory for review documentation files
-DOCS_DIR = "docs"
 
-# Sub-component definitions for each main component
-COMPONENT_SUBCOMPONENTS = {
-    "code_quality": [
-        "Code Structure & Organization",
-        "Code Readability & Maintainability",
-        "Code Complexity & Performance",
-        "Best Practices & Patterns",
-        "Error Handling"
-    ],
-    "logging": [
-        "Logging Coverage",
-        "Log Levels & Severity",
-        "Log Message Quality",
-        "Structured Logging",
-        "Log Security & Privacy"
-    ],
-    "documentation": [
-        "API Documentation",
-        "Code Comments & Inline Docs",
-        "README Completeness",
-        "Architecture Documentation",
-        "Usage Examples"
-    ],
-    "test_coverage": [
-        "Unit Test Coverage",
-        "Integration Test Coverage",
-        "Test Quality & Maintainability",
-        "Edge Cases & Error Scenarios",
-        "Test Documentation"
-    ],
-    "qa_remarks": [
-        "Functional Testing",
-        "Performance Testing",
-        "Compatibility Testing",
-        "User Acceptance Testing",
-        "Bug Resolution"
-    ],
-    "security": [
-        "Vulnerability Assessment",
-        "Authentication & Authorization",
-        "Data Protection & Encryption",
-        "Dependency Security",
-        "Security Best Practices"
-    ]
-}
+# Default documentation types that cline should generate
+DEFAULT_DOC_TYPES = [
+    "readme",
+    "codeflow",
+    "architecture",
+    "api_documentation",
+    "setup_guide"
+]
 
-def ensure_recommendations_dir():
-    """Ensure recommendations directory exists"""
-    if not os.path.exists(RECOMMENDATIONS_DIR):
-        os.makedirs(RECOMMENDATIONS_DIR)
+def ensure_directories():
+    """Ensure all required directories exist"""
+    for directory in [DOCS_DIR, UPLOADS_DIR, PROMPTS_DIR, RECOMMENDATIONS_DIR]:
+        if not os.path.exists(directory):
+            os.makedirs(directory)
 
-def get_review_versions():
+def trigger_cline_documentation_generation(codebase_path, doc_types=None, use_git_diff=False):
     """
-    Get list of review versions
-    TODO: Replace with actual data source (database, API, etc.)
-    """
-    # Placeholder data - replace with actual implementation
-    return [
-        {
-            "id": "v1.2.3",
-            "name": "Version 1.2.3",
-            "date": "2024-01-15",
-            "overall_score": 85,
-            "status": "In Review"
-        },
-        {
-            "id": "v1.2.2",
-            "name": "Version 1.2.2",
-            "date": "2024-01-10",
-            "overall_score": 78,
-            "status": "Completed"
-        },
-        {
-            "id": "v1.2.1",
-            "name": "Version 1.2.1",
-            "date": "2024-01-05",
-            "overall_score": 72,
-            "status": "Completed"
-        },
-        {
-            "id": "v1.2.0",
-            "name": "Version 1.2.0",
-            "date": "2024-01-01",
-            "overall_score": 68,
-            "status": "Completed"
-        }
-    ]
-
-def get_component_scores(version_id):
-    """
-    Get component scores for a specific version
-    TODO: Replace with actual data source
-    """
-    # Placeholder data - replace with actual implementation
-    base_scores = {
-        "code_quality": {
-            "current": 88,
-            "code_quality": 88,
-            "test_coverage": 85,
-            "documentation": 90,
-            "logging": 82,
-            "security": 87,
-            "qa_remarks": 85
-        },
-        "logging": {
-            "current": 75,
-            "code_quality": 80,
-            "test_coverage": 70,
-            "documentation": 75,
-            "logging": 75,
-            "security": 80,
-            "qa_remarks": 70
-        },
-        "documentation": {
-            "current": 82,
-            "code_quality": 85,
-            "test_coverage": 80,
-            "documentation": 82,
-            "logging": 78,
-            "security": 85,
-            "qa_remarks": 80
-        },
-        "test_coverage": {
-            "current": 90,
-            "code_quality": 92,
-            "test_coverage": 90,
-            "documentation": 88,
-            "logging": 85,
-            "security": 90,
-            "qa_remarks": 88
-        },
-        "qa_remarks": {
-            "current": 78,
-            "code_quality": 80,
-            "test_coverage": 75,
-            "documentation": 78,
-            "logging": 75,
-            "security": 80,
-            "qa_remarks": 78
-        },
-        "security": {
-            "current": 85,
-            "code_quality": 88,
-            "test_coverage": 82,
-            "documentation": 85,
-            "logging": 80,
-            "security": 85,
-            "qa_remarks": 83
-        }
-    }
+    Trigger cline to generate documentation via bash call
+    This is a placeholder - will be replaced with actual cline integration
     
-    # Add version history (placeholder)
-    history_data = []
-    for i in range(3):
-        history_data.append({
-            "Version": f"v1.2.{2-i}",
-            "Date": (datetime.now() - timedelta(days=(i+1)*5)).strftime("%Y-%m-%d"),
-            "Score": base_scores["code_quality"]["current"] - (i * 3),
-            "Status": "Completed" if i > 0 else "In Review"
-        })
+    Args:
+        codebase_path: Path to the codebase folder
+        doc_types: List of documentation types to generate (default: all)
+        use_git_diff: If True, generate docs only for recent changes (git diff)
+    
+    Returns:
+        dict: Status and paths to generated documentation files
+    """
+    ensure_directories()
+    
+    if doc_types is None:
+        doc_types = DEFAULT_DOC_TYPES
+    
+    # Generate a unique session ID for this generation
+    session_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_dir = os.path.join(DOCS_DIR, session_id)
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Placeholder: In real implementation, this would call cline
+    # Example: subprocess.run(["cline", "generate-docs", codebase_path, "--output", output_dir, "--types", ",".join(doc_types)])
+    
+    # For now, create dummy documentation files
+    generated_files = {}
+    
+    for doc_type in doc_types:
+        filename = f"{doc_type}.md"
+        filepath = os.path.join(output_dir, filename)
+        
+        # Create dummy content
+        dummy_content = get_dummy_documentation_content(doc_type, codebase_path)
+        
+        with open(filepath, 'w', encoding='utf-8') as f:
+            f.write(dummy_content)
+        
+        generated_files[doc_type] = {
+            "path": filepath,
+            "filename": filename,
+            "type": doc_type,
+            "size": len(dummy_content),
+            "generated_at": datetime.now().isoformat()
+        }
     
     return {
-        "code_quality": base_scores["code_quality"],
-        "code_quality_history": history_data,
-        "logging": base_scores["logging"],
-        "logging_history": history_data,
-        "documentation": base_scores["documentation"],
-        "documentation_history": history_data,
-        "test_coverage": base_scores["test_coverage"],
-        "test_coverage_history": history_data,
-        "qa_remarks": base_scores["qa_remarks"],
-        "qa_remarks_history": history_data,
-        "security": base_scores["security"],
-        "security_history": history_data
+        "status": "success",
+        "session_id": session_id,
+        "output_dir": output_dir,
+        "files": generated_files,
+        "message": "Documentation generated successfully (placeholder mode)"
     }
 
-def save_mandatory_recommendations(recommendation_data):
-    """
-    Save mandatory recommendations to a structured .md file
-    TODO: Enhance with better file organization and formatting
-    """
-    ensure_recommendations_dir()
+def get_dummy_documentation_content(doc_type, codebase_path):
+    """Generate dummy documentation content for placeholder files"""
+    base_name = os.path.basename(codebase_path) if codebase_path else "codebase"
     
-    version_id = recommendation_data.get("version_id", "unknown")
-    component = recommendation_data.get("component", "unknown")
-    sub_component = recommendation_data.get("sub_component", "")
-    timestamp = recommendation_data.get("timestamp", datetime.now().isoformat())
-    
-    # Create filename based on version and component
-    safe_component = component.lower().replace(" ", "_")
-    filename = f"{version_id}_{safe_component}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
-    filepath = os.path.join(RECOMMENDATIONS_DIR, filename)
-    
-    # Format recommendation content
-    content = f"""# Recommendation
+    templates = {
+        "readme": f"""# {base_name} - README
 
-## Version Information
-- **Version ID:** {version_id}
-- **Component:** {component}
-"""
-    
-    if sub_component:
-        content += f"- **Sub-Component:** {sub_component}\n"
-    
-    content += f"- **Date:** {timestamp}\n"
-    
-    # Check if there are selected comments
-    selected_comments = recommendation_data.get("selected_comments", [])
-    mandatory_comments = []
-    important_comments = []
-    normal_comments = []
-    has_mandatory = False
-    
-    if selected_comments:
-        mandatory_comments = [c for c in selected_comments if c.get("priority") == "mandatory"]
-        important_comments = [c for c in selected_comments if c.get("priority") == "important"]
-        normal_comments = [c for c in selected_comments if c.get("priority") == "normal"]
-        has_mandatory = len(mandatory_comments) > 0
-        
-        if has_mandatory:
-            content += f"- **Status:** 🔴 MANDATORY (Blocks Release)\n"
-        elif important_comments:
-            content += f"- **Status:** ⚠️ IMPORTANT (Can be done later)\n"
-        else:
-            content += f"- **Status:** 💡 NORMAL\n"
-        
-        content += f"""
-## Selected AI-Recommended Comments
+## Overview
+This is a placeholder README file generated by the documentation system.
 
-### 🔴 Mandatory Comments (Must be resolved before release)
-"""
-        if mandatory_comments:
-            for idx, comment_data in enumerate(mandatory_comments, 1):
-                content += f"{idx}. {comment_data.get('comment', '')}\n"
-                if comment_data.get('sub_component'):
-                    content += f"   - *Sub-Component: {comment_data['sub_component']}*\n"
-        else:
-            content += "- None\n"
-        
-        content += f"""
-### ⚠️ Important Comments (Can be done later)
-"""
-        if important_comments:
-            for idx, comment_data in enumerate(important_comments, 1):
-                content += f"{idx}. {comment_data.get('comment', '')}\n"
-                if comment_data.get('sub_component'):
-                    content += f"   - *Sub-Component: {comment_data['sub_component']}*\n"
-        else:
-            content += "- None\n"
-        
-        content += f"""
-### 💡 Normal Comments
-"""
-        if normal_comments:
-            for idx, comment_data in enumerate(normal_comments, 1):
-                content += f"{idx}. {comment_data.get('comment', '')}\n"
-                if comment_data.get('sub_component'):
-                    content += f"   - *Sub-Component: {comment_data['sub_component']}*\n"
-        else:
-            content += "- None\n"
-    else:
-        # Legacy format for manual comments
-        has_mandatory = recommendation_data.get("is_mandatory", False)
-        content += f"- **Status:** {'🔴 MANDATORY' if has_mandatory else '💡 NORMAL'}\n"
-        content += f"""
-## Recommendation Details
+## Installation
+```bash
+# Installation instructions will be generated by cline
+npm install
+# or
+pip install -r requirements.txt
+```
 
-### Comment
-{recommendation_data.get('comment', 'No comment provided')}
+## Usage
+```bash
+# Usage examples will be generated by cline
+npm start
+# or
+python app.py
+```
 
-### Required Actions
-"""
-        if recommendation_data.get("missing_tests"):
-            content += "- ❌ **Missing Test Cases** - Must be addressed\n"
-        
-        if recommendation_data.get("readme_update"):
-            content += "- 📚 **README Documentation Update** - Must be addressed\n"
-        
-        if recommendation_data.get("utility_modification"):
-            content += "- 🔧 **Code Utility Function Modification** - Must be addressed\n"
-    
-    if has_mandatory:
-        content += f"""
-## Next Steps
-This recommendation has been marked as **MANDATORY** and must be completed before moving to the developer stage.
-"""
-    else:
-        content += f"""
-## Next Steps
-Please review and address these recommendations as appropriate.
-"""
-    
-    content += f"""
+## Project Structure
+```
+{base_name}/
+├── src/
+├── tests/
+└── docs/
+```
+
+## Features
+- Feature descriptions will be generated by cline based on codebase analysis
+
+## Contributing
+Contributing guidelines will be generated by cline.
+
 ---
-*Generated automatically by Manager Review Dashboard*
-"""
-    
-    # Save to file
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(content)
-    
-    # Also save to a master recommendations file
-    master_file = os.path.join(RECOMMENDATIONS_DIR, "MANDATORY_RECOMMENDATIONS.md")
-    
-    # Append to master file
-    with open(master_file, 'a', encoding='utf-8') as f:
-        f.write(f"\n---\n\n{content}\n")
-    
-    return filepath
+*This is a placeholder file. Actual content will be generated by cline when integrated.*
+""",
+        "codeflow": f"""# {base_name} - Code Flow Documentation
 
-def get_mandatory_recommendations():
-    """
-    Get all mandatory recommendations
-    TODO: Implement reading from files or database
-    """
-    ensure_recommendations_dir()
-    master_file = os.path.join(RECOMMENDATIONS_DIR, "MANDATORY_RECOMMENDATIONS.md")
-    
-    if os.path.exists(master_file):
-        with open(master_file, 'r', encoding='utf-8') as f:
-            return f.read()
-    return "No mandatory recommendations found."
+## Overview
+This document describes the code flow and execution patterns in the codebase.
 
-def get_latest_review_version():
-    """
-    Get the latest version that is under review
-    Returns None if no version is under review
-    """
-    versions = get_review_versions()
-    review_versions = [v for v in versions if v.get('status') in ['In Review', 'Pending Review']]
-    if review_versions:
-        # Sort by date descending and return the latest
-        review_versions.sort(key=lambda x: x.get('date', ''), reverse=True)
-        return review_versions[0]
-    return None
+## Main Entry Points
+- `app.py` / `main.py`: Application entry point
+- `index.js`: Frontend entry point
 
-def get_all_versions_for_comparison():
-    """
-    Get all historical versions with their component scores for comparison
-    Returns a dictionary with component names as keys and lists of version scores as values
-    """
-    versions = get_review_versions()
-    # Sort by date descending (newest first)
-    versions.sort(key=lambda x: x.get('date', ''), reverse=True)
-    
-    # Component mapping
-    components = {
-        'Code Quality': 'code_quality',
-        'Logging': 'logging',
-        'Documentation': 'documentation',
-        'Test Cases Coverage': 'test_coverage',
-        'QA Remarks': 'qa_remarks',
-        'Security Vulnerability': 'security'
-    }
-    
-    comparison_data = {}
-    
-    for component_name, component_key in components.items():
-        component_scores = []
-        for version in versions:
-            version_scores = get_component_scores(version['id'])
-            component_data = version_scores.get(component_key, {})
-            component_scores.append({
-                'version_id': version['id'],
-                'version_name': version['name'],
-                'date': version['date'],
-                'score': component_data.get('current', 0),
-                'status': version.get('status', 'Unknown')
-            })
-        comparison_data[component_name] = component_scores
-    
-    return comparison_data, versions
+## Key Workflows
 
-def read_review_documentation(version_id, component_key):
-    """
-    Read review documentation file for a specific component and version
-    Expected file path: docs/{version_id}/{component_key}.md
-    """
-    # Try different possible file paths
-    possible_paths = [
-        os.path.join(DOCS_DIR, version_id, f"{component_key}.md"),
-        os.path.join(DOCS_DIR, version_id, f"{component_key}_review.md"),
-        os.path.join(DOCS_DIR, f"{version_id}_{component_key}.md"),
-    ]
-    
-    for filepath in possible_paths:
-        if os.path.exists(filepath):
-            try:
-                with open(filepath, 'r', encoding='utf-8') as f:
-                    return f.read()
-            except Exception as e:
-                print(f"Error reading file {filepath}: {e}")
-    
-    return None
+### Workflow 1: Application Initialization
+1. Load configuration
+2. Initialize services
+3. Start server/application
 
-def get_component_breakdown_from_llm(version_id, component_name, component_key, review_doc):
-    """
-    Use OpenAI LLM to analyze review documentation and generate score breakdown
-    Returns a dictionary with overall score and sub-component scores
-    """
-    if not openai_client:
-        # Return placeholder data if OpenAI is not configured
-        return get_placeholder_breakdown(component_key)
-    
-    subcomponents = COMPONENT_SUBCOMPONENTS.get(component_key, [])
-    
-    # Create prompt for LLM
-    prompt = f"""You are a senior code reviewer analyzing {component_name} for version {version_id}.
+### Workflow 2: Request Handling
+1. Receive request
+2. Process request
+3. Return response
 
-Review Documentation:
-{review_doc[:4000]}  # Limit to avoid token limits
+## Data Flow
+```
+User Input → Controller → Service → Repository → Database
+```
 
-Please analyze this documentation and provide:
-1. An overall score (0-100) for {component_name}
-2. Individual scores (0-100) for each of these sub-components:
-{chr(10).join(f"- {sub}" for sub in subcomponents)}
-3. Brief justification (1-2 sentences) for each sub-component score
-4. 2-3 recommended manager comments for each sub-component (actionable, specific feedback)
-5. Component-wise review analysis (2-3 sentences summarizing the overall component assessment)
+## Component Interactions
+- Components and their interactions will be documented by cline
 
-Return your response as a JSON object with this exact structure:
+---
+*This is a placeholder file. Actual code flow analysis will be generated by cline when integrated.*
+""",
+        "architecture": f"""# {base_name} - Architecture Documentation
+
+## System Architecture
+
+### High-Level Overview
+```
+┌─────────────┐
+│   Client    │
+└──────┬──────┘
+       │
+┌──────▼──────┐
+│   Server    │
+└──────┬──────┘
+       │
+┌──────▼──────┐
+│  Database   │
+└─────────────┘
+```
+
+## Components
+- Component descriptions will be generated by cline
+
+## Technology Stack
+- Technologies will be identified by cline
+
+## Design Patterns
+- Design patterns used will be documented by cline
+
+---
+*This is a placeholder file. Actual architecture documentation will be generated by cline when integrated.*
+""",
+        "api_documentation": f"""# {base_name} - API Documentation
+
+## API Endpoints
+
+### GET /api/health
+Health check endpoint.
+
+**Response:**
+```json
 {{
-    "overall_score": <number>,
-    "subcomponents": [
-        {{
-            "name": "<sub-component name>",
-            "score": <number>,
-            "justification": "<brief explanation>",
-            "recommended_comments": [
-                "<actionable comment 1>",
-                "<actionable comment 2>",
-                "<actionable comment 3>"
-            ]
-        }},
-        ...
-    ],
-    "manager_comments": "<component-wise review analysis>"
-}}"""
+  "status": "ok"
+}}
+```
 
-    try:
-        response = openai_client.chat.completions.create(
-            model="gpt-4o-mini",  # Using cheaper model, can switch to gpt-4 for better results
-            messages=[
-                {"role": "system", "content": "You are an expert code reviewer. Always respond with valid JSON only."},
-                {"role": "user", "content": prompt}
-            ],
-            temperature=0.3,
-            response_format={"type": "json_object"}
-        )
-        
-        result = json.loads(response.choices[0].message.content)
-        return result
-        
-    except Exception as e:
-        print(f"Error calling OpenAI API: {e}")
-        # Return placeholder data on error
-        return get_placeholder_breakdown(component_key)
+### POST /api/endpoint
+Example endpoint.
 
-def get_placeholder_breakdown(component_key):
-    """Return placeholder breakdown when LLM is not available or fails"""
-    subcomponents = COMPONENT_SUBCOMPONENTS.get(component_key, [])
-    
-    # Generate placeholder scores (will be replaced with actual LLM scores)
-    placeholder_scores = {
-        "code_quality": [90, 85, 88, 87, 90],
-        "logging": [75, 70, 75, 80, 70],
-        "documentation": [85, 80, 82, 80, 85],
-        "test_coverage": [92, 88, 90, 90, 88],
-        "qa_remarks": [80, 75, 78, 75, 80],
-        "security": [88, 85, 87, 85, 88]
+**Request:**
+```json
+{{
+  "key": "value"
+}}
+```
+
+**Response:**
+```json
+{{
+  "result": "success"
+}}
+```
+
+## Authentication
+Authentication details will be documented by cline.
+
+## Error Handling
+Error responses will be documented by cline.
+
+---
+*This is a placeholder file. Actual API documentation will be generated by cline when integrated.*
+""",
+        "setup_guide": f"""# {base_name} - Setup Guide
+
+## Prerequisites
+- Node.js / Python (version requirements will be determined by cline)
+- Database (if applicable)
+- Other dependencies
+
+## Installation Steps
+
+### Step 1: Clone Repository
+```bash
+git clone <repository-url>
+cd {base_name}
+```
+
+### Step 2: Install Dependencies
+```bash
+npm install
+# or
+pip install -r requirements.txt
+```
+
+### Step 3: Configure Environment
+```bash
+cp .env.example .env
+# Edit .env with your configuration
+```
+
+### Step 4: Run Application
+```bash
+npm start
+# or
+python app.py
+```
+
+## Configuration
+Configuration details will be documented by cline.
+
+## Troubleshooting
+Common issues and solutions will be documented by cline.
+
+---
+*This is a placeholder file. Actual setup guide will be generated by cline when integrated.*
+"""
     }
     
-    scores = placeholder_scores.get(component_key, [80] * len(subcomponents))
-    overall = int(sum(scores) / len(scores)) if scores else 80
+    return templates.get(doc_type, f"# {doc_type}\n\nPlaceholder content for {doc_type}")
+
+def check_existing_documentation(codebase_path):
+    """
+    Check if documentation already exists for the codebase
+    Returns information about existing docs and whether git diff should be used
+    """
+    # Placeholder: In real implementation, this would check git history
+    # and determine if docs exist and if they're up to date
     
-    breakdown = {
-        "overall_score": overall,
-        "subcomponents": [
-            {
-                "name": sub,
-                "score": scores[i] if i < len(scores) else 80,
-                "justification": f"Placeholder justification for {sub}. Replace with actual LLM analysis.",
-                "recommended_comments": [
-                    f"Review and improve {sub.lower()} implementation",
-                    f"Add more comprehensive coverage for {sub.lower()}",
-                    f"Consider best practices for {sub.lower()}"
-                ]
-            }
-            for i, sub in enumerate(subcomponents)
+    return {
+        "has_documentation": False,
+        "needs_update": False,
+        "last_updated": None,
+        "should_use_git_diff": False
+    }
+
+def get_generated_documentation_sessions():
+    """Get list of all documentation generation sessions"""
+    ensure_directories()
+    
+    sessions = []
+    if os.path.exists(DOCS_DIR):
+        for item in os.listdir(DOCS_DIR):
+            session_path = os.path.join(DOCS_DIR, item)
+            if os.path.isdir(session_path):
+                # Check if it's a session directory (format: YYYYMMDD_HHMMSS)
+                try:
+                    datetime.strptime(item, "%Y%m%d_%H%M%S")
+                    files = []
+                    for file in os.listdir(session_path):
+                        if file.endswith('.md'):
+                            filepath = os.path.join(session_path, file)
+                            files.append({
+                                "filename": file,
+                                "path": filepath,
+                                "type": file.replace('.md', ''),
+                                "size": os.path.getsize(filepath),
+                                "modified": datetime.fromtimestamp(os.path.getmtime(filepath)).isoformat()
+                            })
+                    
+                    sessions.append({
+                        "session_id": item,
+                        "path": session_path,
+                        "files": files,
+                        "file_count": len(files),
+                        "created_at": datetime.fromtimestamp(os.path.getmtime(session_path)).isoformat()
+                    })
+                except ValueError:
+                    # Not a session directory, skip
+                    continue
+    
+    # Sort by creation time, newest first
+    sessions.sort(key=lambda x: x["created_at"], reverse=True)
+    return sessions
+
+def get_unified_documentation_view(selected_files, view_mode="detailed"):
+    """
+    Generate unified overview of selected documentation files
+    
+    Args:
+        selected_files: List of file paths to include
+        view_mode: "concise" or "detailed"
+    
+    Returns:
+        dict: Unified documentation view
+    """
+    unified_content = {
+        "summary": "",
+        "sections": [],
+        "file_count": len(selected_files),
+        "total_size": 0,
+        "generated_at": datetime.now().isoformat()
+    }
+    
+    for filepath in selected_files:
+        if os.path.exists(filepath):
+            with open(filepath, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            filename = os.path.basename(filepath)
+            doc_type = filename.replace('.md', '')
+            file_size = os.path.getsize(filepath)
+            unified_content["total_size"] += file_size
+            
+            if view_mode == "concise":
+                # Extract first few lines and headings
+                lines = content.split('\n')
+                summary_lines = []
+                for line in lines[:20]:  # First 20 lines
+                    if line.strip():
+                        summary_lines.append(line)
+                
+                section = {
+                    "type": doc_type,
+                    "filename": filename,
+                    "summary": '\n'.join(summary_lines),
+                    "size": file_size
+                }
+            else:  # detailed
+                section = {
+                    "type": doc_type,
+                    "filename": filename,
+                    "content": content,
+                    "size": file_size,
+                    "line_count": len(content.split('\n'))
+                }
+            
+            unified_content["sections"].append(section)
+    
+    # Generate overall summary
+    doc_types = [s["type"] for s in unified_content["sections"]]
+    unified_content["summary"] = f"Unified view of {len(selected_files)} documentation files: {', '.join(doc_types)}"
+    
+    return unified_content
+
+def get_cline_prompt_standards():
+    """
+    Get current cline prompt standards and rules
+    Returns the prompt configuration
+    """
+    ensure_directories()
+    prompt_file = os.path.join(PROMPTS_DIR, "cline_standards.json")
+    
+    default_standards = {
+        "version": "1.0",
+        "last_updated": datetime.now().isoformat(),
+        "rules": [
+            "Generate comprehensive documentation",
+            "Use clear and concise language",
+            "Include code examples where applicable",
+            "Follow markdown best practices",
+            "Document all public APIs and functions"
         ],
-        "manager_comments": "Placeholder component-wise review analysis. Enable OpenAI integration for actual analysis."
+        "prompts": {
+            "readme": "Generate a comprehensive README.md file that includes installation instructions, usage examples, project structure, and contributing guidelines.",
+            "codeflow": "Analyze the codebase and document the code flow, execution patterns, and component interactions.",
+            "architecture": "Document the system architecture, including components, technology stack, and design patterns.",
+            "api_documentation": "Generate complete API documentation with endpoints, request/response examples, and authentication details.",
+            "setup_guide": "Create a detailed setup guide with prerequisites, installation steps, configuration, and troubleshooting."
+        },
+        "settings": {
+            "include_code_examples": True,
+            "include_diagrams": True,
+            "detail_level": "comprehensive",
+            "language": "en"
+        }
     }
     
-    return breakdown
-
-def get_component_breakdown(version_id, component_key, component_name):
-    """
-    Get detailed breakdown of component score with sub-components
-    This function reads the review doc and calls LLM for analysis
-    """
-    # Try to read review documentation
-    review_doc = read_review_documentation(version_id, component_key)
-    
-    if review_doc:
-        # Use LLM to analyze and generate breakdown
-        breakdown = get_component_breakdown_from_llm(version_id, component_name, component_key, review_doc)
+    if os.path.exists(prompt_file):
+        try:
+            with open(prompt_file, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Error reading prompt standards: {e}")
+            return default_standards
     else:
-        # If no documentation found, return placeholder
-        breakdown = get_placeholder_breakdown(component_key)
-        breakdown["note"] = f"No review documentation found for {component_name}. Expected file: docs/{version_id}/{component_key}.md"
-    
-    return breakdown
+        # Create default file
+        save_cline_prompt_standards(default_standards)
+        return default_standards
 
+def save_cline_prompt_standards(standards):
+    """
+    Save cline prompt standards and rules
+    
+    Args:
+        standards: Dictionary containing prompt standards
+    """
+    ensure_directories()
+    prompt_file = os.path.join(PROMPTS_DIR, "cline_standards.json")
+    
+    # Update timestamp
+    standards["last_updated"] = datetime.now().isoformat()
+    
+    with open(prompt_file, 'w', encoding='utf-8') as f:
+        json.dump(standards, f, indent=2, ensure_ascii=False)
+    
+    return prompt_file
+
+def save_codebase_upload(uploaded_folder_path, destination_name=None):
+    """
+    Save uploaded codebase folder
+    
+    Args:
+        uploaded_folder_path: Path to the uploaded folder
+        destination_name: Optional name for the destination folder
+    
+    Returns:
+        str: Path to saved codebase
+    """
+    ensure_directories()
+    
+    if destination_name is None:
+        destination_name = datetime.now().strftime("%Y%m%d_%H%M%S")
+    
+    destination_path = os.path.join(UPLOADS_DIR, destination_name)
+    
+    # Copy the folder
+    if os.path.isdir(uploaded_folder_path):
+        shutil.copytree(uploaded_folder_path, destination_path, dirs_exist_ok=True)
+    else:
+        os.makedirs(destination_path, exist_ok=True)
+        shutil.copy2(uploaded_folder_path, destination_path)
+    
+    return destination_path
+
+def get_review_comments(session_id):
+    """Get review comments for a documentation session"""
+    ensure_directories()
+    comments_file = os.path.join(RECOMMENDATIONS_DIR, f"{session_id}_comments.json")
+    
+    if os.path.exists(comments_file):
+        with open(comments_file, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    
+    return {
+        "session_id": session_id,
+        "comments": [],
+        "suggestions": []
+    }
+
+def save_review_comments(session_id, comments_data):
+    """Save review comments for a documentation session"""
+    ensure_directories()
+    comments_file = os.path.join(RECOMMENDATIONS_DIR, f"{session_id}_comments.json")
+    
+    comments_data["last_updated"] = datetime.now().isoformat()
+    
+    with open(comments_file, 'w', encoding='utf-8') as f:
+        json.dump(comments_data, f, indent=2, ensure_ascii=False)
+    
+    return comments_file
