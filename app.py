@@ -6,7 +6,8 @@ from backend import (
     get_component_scores,
     save_mandatory_recommendations,
     get_latest_review_version,
-    get_all_versions_for_comparison
+    get_all_versions_for_comparison,
+    get_component_breakdown
 )
 import json
 import plotly.express as px
@@ -170,6 +171,16 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
+# Component target thresholds
+COMPONENT_TARGETS = {
+    'code_quality': 80,
+    'logging': 75,
+    'documentation': 70,
+    'test_coverage': 75,
+    'qa_remarks': 80,
+    'security': 85
+}
+
 def get_score_class(score):
     """Return CSS class based on score value"""
     if score >= 90:
@@ -180,6 +191,32 @@ def get_score_class(score):
         return "score-fair"
     else:
         return "score-poor"
+
+def get_status_icon(score, target=None):
+    """Get status icon based on score and target"""
+    if target is not None:
+        if score >= target:
+            return "🟢"
+        elif score >= target - 5:
+            return "🟡"
+        else:
+            return "🔴"
+    else:
+        if score >= 80:
+            return "🟢"
+        elif score >= 60:
+            return "🟡"
+        else:
+            return "🔴"
+
+def get_readiness_status(overall_score):
+    """Get overall readiness status"""
+    if overall_score >= 85:
+        return ("🟢", "READY FOR REVIEW", "ready")
+    elif overall_score >= 70:
+        return ("🟡", "NEEDS ATTENTION", "warning")
+    else:
+        return ("🔴", "NOT READY", "critical")
 
 def format_score(score):
     """Format score with appropriate emoji"""
@@ -192,6 +229,42 @@ def format_score(score):
     else:
         return f"❌ {score}%"
 
+def calculate_component_stats(components):
+    """Calculate statistics for all components"""
+    component_names = ['Code Quality', 'Logging', 'Documentation', 'Test Cases Coverage', 'QA Remarks', 'Security Vulnerability']
+    component_keys = ['code_quality', 'logging', 'documentation', 'test_coverage', 'qa_remarks', 'security']
+    
+    ready_count = 0
+    needs_attention_count = 0
+    critical_count = 0
+    
+    component_data = []
+    
+    for name, key in zip(component_names, component_keys):
+        comp_data = components.get(key, {})
+        score = comp_data.get('current', 0)
+        target = COMPONENT_TARGETS.get(key, 75)
+        status_icon = get_status_icon(score, target)
+        meets_target = score >= target
+        
+        component_data.append({
+            'name': name,
+            'key': key,
+            'score': score,
+            'target': target,
+            'icon': status_icon,
+            'meets_target': meets_target
+        })
+        
+        if score >= target:
+            ready_count += 1
+        elif score >= target - 5:
+            needs_attention_count += 1
+        else:
+            critical_count += 1
+    
+    return component_data, ready_count, needs_attention_count, critical_count
+
 def render_component_scores(version_id, component_name, scores, version_history):
     """Render component scores with history and comment section"""
     st.markdown(f"### {component_name}")
@@ -200,7 +273,7 @@ def render_component_scores(version_id, component_name, scores, version_history)
     current_score = scores.get('current', 0)
     score_class = get_score_class(current_score)
     
-    col1, col2, col3 = st.columns([2, 1, 1])
+    col1, col2 = st.columns([3, 1])
     with col1:
         st.markdown(f"**Current Score:** <span class='{score_class}' style='padding: 0.5rem 1rem; border-radius: 20px; display: inline-block;'>{format_score(current_score)}</span>", unsafe_allow_html=True)
         # Progress bar
@@ -208,16 +281,15 @@ def render_component_scores(version_id, component_name, scores, version_history)
     with col2:
         if st.button("📊 View History", key=f"history_{version_id}_{component_name}", use_container_width=True):
             st.session_state[f"show_history_{version_id}_{component_name}"] = not st.session_state.get(f"show_history_{version_id}_{component_name}", False)
-    with col3:
-        if st.button("📈 Chart View", key=f"chart_{version_id}_{component_name}", use_container_width=True):
-            st.session_state[f"show_chart_{version_id}_{component_name}"] = not st.session_state.get(f"show_chart_{version_id}_{component_name}", False)
     
-    # Show chart if expanded
-    if st.session_state.get(f"show_chart_{version_id}_{component_name}", False):
-        st.markdown("#### 📈 Score Trend")
+    # Show history (both chart and table) if expanded
+    if st.session_state.get(f"show_history_{version_id}_{component_name}", False):
         if version_history:
             history_df = pd.DataFrame(version_history)
+            
+            # Show chart
             if 'Score' in history_df.columns:
+                st.markdown("#### 📈 Score Trend")
                 fig = px.line(
                     history_df, 
                     x='Version', 
@@ -232,154 +304,409 @@ def render_component_scores(version_id, component_name, scores, version_history)
                     height=300
                 )
                 st.plotly_chart(fig, width='stretch', key=f"trend_chart_{version_id}_{component_name}")
-        else:
-            st.info("No chart data available")
-    
-    # Show history if expanded
-    if st.session_state.get(f"show_history_{version_id}_{component_name}", False):
-        st.markdown("#### 📈 Version History")
-        if version_history:
-            history_df = pd.DataFrame(version_history)
+            
+            # Show history table
+            st.markdown("#### 📋 Version History Table")
             st.dataframe(history_df, width='stretch', hide_index=True)
         else:
             st.info("No previous versions available")
     
-    # Component details with visual metrics
-    with st.expander(f"📋 {component_name} Details", expanded=False):
-        # Create a radar chart for component breakdown
-        if all(key in scores for key in ['code_quality', 'test_coverage', 'documentation', 'logging', 'security', 'qa_remarks']):
-            categories = ['Code Quality', 'Test Coverage', 'Documentation', 'Logging', 'Security', 'QA Remarks']
-            values = [
-                scores.get('code_quality', 0),
-                scores.get('test_coverage', 0),
-                scores.get('documentation', 0),
-                scores.get('logging', 0),
-                scores.get('security', 0),
-                scores.get('qa_remarks', 0)
-            ]
-            
-            fig = go.Figure()
-            fig.add_trace(go.Scatterpolar(
-                r=values,
-                theta=categories,
-                fill='toself',
-                name=component_name,
-                line_color='#667eea'
-            ))
-            fig.update_layout(
-                polar=dict(
-                    radialaxis=dict(
-                        visible=True,
-                        range=[0, 100]
-                    )),
-                showlegend=True,
-                title=f"{component_name} Breakdown",
-                height=400
-            )
-            st.plotly_chart(fig, width='stretch', key=f"radar_chart_{version_id}_{component_name}")
-        
-        # Metric cards
-        col1, col2, col3 = st.columns(3)
-        
-        with col1:
-            st.metric("Code Quality", f"{scores.get('code_quality', 0)}%", delta=f"{scores.get('code_quality', 0) - 75}%")
-            st.metric("Test Coverage", f"{scores.get('test_coverage', 0)}%", delta=f"{scores.get('test_coverage', 0) - 75}%")
-        
-        with col2:
-            st.metric("Documentation", f"{scores.get('documentation', 0)}%", delta=f"{scores.get('documentation', 0) - 75}%")
-            st.metric("Logging", f"{scores.get('logging', 0)}%", delta=f"{scores.get('logging', 0) - 75}%")
-        
-        with col3:
-            st.metric("Security", f"{scores.get('security', 0)}%", delta=f"{scores.get('security', 0) - 75}%")
-            st.metric("QA Remarks", f"{scores.get('qa_remarks', 0)}%", delta=f"{scores.get('qa_remarks', 0) - 75}%")
-    
-    # Comments and Recommendations Section
-    st.markdown("---")
-    st.markdown("#### 💬 Manager Comments & Recommendations")
-    
-    # Text area for comments
-    comment_key = f"comment_{version_id}_{component_name}"
-    comment = st.text_area(
-        "Add your comments:",
-        value=st.session_state.get(comment_key, ""),
-        key=comment_key,
-        height=100,
-        placeholder="e.g., Missing test cases for authentication module, README needs update..."
-    )
-    
-    # Recommendation checkboxes
-    col1, col2, col3 = st.columns(3)
-    
-    with col1:
-        missing_tests = st.checkbox(
-            "Missing Test Cases",
-            key=f"missing_tests_{version_id}_{component_name}",
-            value=st.session_state.get(f"missing_tests_{version_id}_{component_name}", False)
-        )
-    
-    with col2:
-        readme_update = st.checkbox(
-            "README Documentation Update",
-            key=f"readme_{version_id}_{component_name}",
-            value=st.session_state.get(f"readme_{version_id}_{component_name}", False)
-        )
-    
-    with col3:
-        utility_modification = st.checkbox(
-            "Code Utility Function Modification",
-            key=f"utility_{version_id}_{component_name}",
-            value=st.session_state.get(f"utility_{version_id}_{component_name}", False)
-        )
-    
-    # Mandatory recommendation toggle
-    is_mandatory = st.checkbox(
-        "Mark as Mandatory Recommendation",
-        key=f"mandatory_{version_id}_{component_name}",
-        value=st.session_state.get(f"mandatory_{version_id}_{component_name}", False)
-    )
-    
-    # Save button
-    if st.button("💾 Save Recommendations", key=f"save_{version_id}_{component_name}"):
-        recommendations = {
-            "version_id": version_id,
-            "component": component_name,
-            "comment": comment,
-            "missing_tests": missing_tests,
-            "readme_update": readme_update,
-            "utility_modification": utility_modification,
-            "is_mandatory": is_mandatory,
-            "timestamp": datetime.now().isoformat()
-        }
-        
-        if is_mandatory:
-            save_mandatory_recommendations(recommendations)
-            st.success(f"✅ Mandatory recommendation saved for {component_name}!")
-        else:
-            st.info(f"💡 Recommendation saved (non-mandatory) for {component_name}")
-    
     st.markdown("---")
 
-def render_current_review_analytics(version_id, components):
-    """Render simple analytics for the current review version"""
-    st.markdown("### 📊 Component Scores Overview")
+def render_status_dashboard_card(version_name, version_date, overall_score, ready_count, needs_attention_count, critical_count):
+    """Render status dashboard card at the top"""
+    status_icon, status_text, status_class = get_readiness_status(overall_score)
     
-    # Component scores breakdown
-    component_names = ['Code Quality', 'Logging', 'Documentation', 'Test Cases Coverage', 'QA Remarks', 'Security Vulnerability']
-    component_keys = ['code_quality', 'logging', 'documentation', 'test_coverage', 'qa_remarks', 'security']
+    st.markdown(f"""
+        <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                    padding: 2rem; 
+                    border-radius: 15px; 
+                    margin-bottom: 2rem;
+                    color: white;
+                    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                <div>
+                    <h2 style="margin: 0; font-size: 1.8rem;">📦 {version_name}</h2>
+                    <p style="margin: 0.5rem 0 0 0; opacity: 0.9;">📅 {version_date}</p>
+                </div>
+                <div style="text-align: right;">
+                    <div style="font-size: 2.5rem; font-weight: bold; margin-bottom: 0.5rem;">{format_score(overall_score)}</div>
+                    <div style="background: rgba(255, 255, 255, 0.2); padding: 0.5rem 1rem; border-radius: 10px; font-size: 1.2rem; font-weight: bold;">
+                        {status_icon} {status_text}
+                    </div>
+                </div>
+            </div>
+            <div style="background: rgba(255, 255, 255, 0.1); padding: 1rem; border-radius: 10px; margin-top: 1rem;">
+                <div style="display: flex; justify-content: space-around; text-align: center;">
+                    <div>
+                        <div style="font-size: 2rem; font-weight: bold;">✅ {ready_count}</div>
+                        <div style="font-size: 0.9rem; opacity: 0.9;">Components Ready</div>
+                    </div>
+                    <div>
+                        <div style="font-size: 2rem; font-weight: bold;">⚠️ {needs_attention_count}</div>
+                        <div style="font-size: 0.9rem; opacity: 0.9;">Need Attention</div>
+                    </div>
+                    <div>
+                        <div style="font-size: 2rem; font-weight: bold;">❌ {critical_count}</div>
+                        <div style="font-size: 0.9rem; opacity: 0.9;">Critical Issues</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    """, unsafe_allow_html=True)
+
+def render_component_breakdown(version_id, component_name, component_key, breakdown, full_version_id, unique_suffix=""):
+    """Render detailed breakdown of component score with sub-components"""
+    st.markdown(f"### 🔍 Score Breakdown: {component_name}")
     
-    # Display component scores in a simple grid with progress bars
-    cols = st.columns(3)
+    # Overall score
+    overall_score = breakdown.get('overall_score', 0)
+    status_icon = get_status_icon(overall_score)
     
-    for idx, (name, key) in enumerate(zip(component_names, component_keys)):
-        comp_data = components.get(key, {})
-        score = comp_data.get('current', 0)
-        score_class = get_score_class(score)
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        st.markdown(f"""
+            <div style="background: #f8f9fa; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">
+                <div style="font-size: 1.5rem; font-weight: bold; color: #333;">
+                    {status_icon} Overall Score: <span style="color: #667eea;">{overall_score}%</span>
+                </div>
+            </div>
+        """, unsafe_allow_html=True)
+    
+    with col2:
+        if breakdown.get('note'):
+            st.warning(breakdown['note'])
+    
+    # Component wise review analysis
+    if breakdown.get('manager_comments'):
+        st.markdown("**💬 Component wise review analysis:**")
+        st.info(breakdown['manager_comments'])
+    
+    # Sub-components breakdown
+    st.markdown("**📊 Sub-Component Scores:**")
+    
+    subcomponents = breakdown.get('subcomponents', [])
+    
+    for idx, sub in enumerate(subcomponents):
+        sub_score = sub.get('score', 0)
+        sub_name = sub.get('name', 'Unknown')
+        justification = sub.get('justification', 'No justification provided.')
+        recommended_comments = sub.get('recommended_comments', [])
         
-        with cols[idx % 3]:
-            st.markdown(f"**{name}**")
-            st.markdown(f"<span class='{score_class}' style='padding: 0.5rem 1rem; border-radius: 20px; display: inline-block; font-size: 1.2rem; font-weight: bold;'>{format_score(score)}</span>", unsafe_allow_html=True)
-            st.progress(score / 100)
-            st.markdown("<br>", unsafe_allow_html=True)
+        sub_status_icon = get_status_icon(sub_score)
+        sub_color = "#10b981" if sub_score >= 80 else "#f59e0b" if sub_score >= 60 else "#ef4444"
+        
+        # Create unique key for this sub-component
+        sub_key = f"{version_id}_{component_name}_{sub_name}_{idx}"
+        
+        with st.expander(f"{sub_status_icon} {sub_name}: {sub_score}%", expanded=False):
+            st.markdown(f"""
+                <div style="margin-bottom: 1rem;">
+                    <div style="background: #f0f0f0; border-radius: 5px; height: 8px; overflow: hidden; margin-bottom: 0.5rem;">
+                        <div style="background: {sub_color}; height: 100%; width: {sub_score}%;"></div>
+                    </div>
+                    <div style="color: #666; font-size: 0.9rem; margin-bottom: 1rem;">
+                        <strong>Justification:</strong> {justification}
+                    </div>
+                </div>
+            """, unsafe_allow_html=True)
+            
+            # Show recommended comments with selection options
+            if recommended_comments:
+                st.markdown("**🤖 AI Recommended Comments:**")
+                st.caption("Select comments and mark them as mandatory (blocks release) or important (can be done later)")
+                
+                for comment_idx, comment in enumerate(recommended_comments):
+                    comment_key = f"comment_{sub_key}_{comment_idx}"
+                    select_key = f"select_{sub_key}_{comment_idx}"
+                    priority_key = f"priority_{sub_key}_{comment_idx}"
+                    
+                    col1, col2 = st.columns([3, 2])
+                    
+                    with col1:
+                        selected = st.checkbox(
+                            comment,
+                            key=select_key,
+                            value=st.session_state.get(select_key, False)
+                        )
+                    
+                    if selected:
+                        with col2:
+                            # Initialize priority if not set
+                            if priority_key not in st.session_state:
+                                st.session_state[priority_key] = "normal"
+                            
+                            # Use radio buttons for mutual exclusivity
+                            priority = st.radio(
+                                "Priority:",
+                                options=["normal", "important", "mandatory"],
+                                format_func=lambda x: {
+                                    "normal": "💡 Normal",
+                                    "important": "⚠️ Important (Can be done later)",
+                                    "mandatory": "🔴 Mandatory (Blocks release)"
+                                }[x],
+                                key=priority_key,
+                                index=["normal", "important", "mandatory"].index(st.session_state.get(priority_key, "normal")),
+                                horizontal=True
+                            )
+                    
+                    st.markdown("---")
+                
+                # Save selected recommended comments
+                if st.button(f"💾 Save Selected Comments", key=f"save_recommended_{sub_key}"):
+                    selected_comments = []
+                    for comment_idx, comment in enumerate(recommended_comments):
+                        select_key = f"select_{sub_key}_{comment_idx}"
+                        priority_key = f"priority_{sub_key}_{comment_idx}"
+                        
+                        if st.session_state.get(select_key, False):
+                            priority = st.session_state.get(priority_key, "normal")
+                            comment_data = {
+                                "comment": comment,
+                                "component": component_name,
+                                "sub_component": sub_name,
+                                "priority": priority,
+                                "timestamp": datetime.now().isoformat()
+                            }
+                            selected_comments.append(comment_data)
+                    
+                    if selected_comments:
+                        # Store in session state for display
+                        saved_comments_key = f"saved_comments_{full_version_id}"
+                        if saved_comments_key not in st.session_state:
+                            st.session_state[saved_comments_key] = []
+                        st.session_state[saved_comments_key].extend(selected_comments)
+                        
+                        # Save to recommendations file
+                        recommendations = {
+                            "version_id": version_id,
+                            "component": component_name,
+                            "sub_component": sub_name,
+                            "selected_comments": selected_comments,
+                            "timestamp": datetime.now().isoformat()
+                        }
+                        
+                        # Check if any are mandatory
+                        has_mandatory = any(c["priority"] == "mandatory" for c in selected_comments)
+                        
+                        if has_mandatory:
+                            save_mandatory_recommendations(recommendations)
+                            st.success(f"✅ Saved {len(selected_comments)} comment(s) for {sub_name} (including mandatory items)")
+                        else:
+                            save_mandatory_recommendations(recommendations)  # Save all comments
+                            st.info(f"💡 Saved {len(selected_comments)} comment(s) for {sub_name}")
+                    else:
+                        st.warning("No comments selected")
+            
+            # Any Additional Comments Section for this component
+            st.markdown("---")
+            st.markdown("#### ✍️ Any Additional Comments")
+            
+            # Create unique keys using component_key, unique_suffix, and subcomponent index to prevent collisions
+            # Include subcomponent index (idx) to ensure each subcomponent has unique keys
+            if unique_suffix:
+                unique_id = f"{version_id}_{component_key}{unique_suffix}_sub{idx}"
+            else:
+                # Fallback: use component name as additional uniqueness factor
+                safe_name = component_name.replace(" ", "_").replace("&", "and").replace("-", "_")
+                unique_id = f"{version_id}_{component_key}_{safe_name}_sub{idx}"
+            
+            comment_key = f"additional_comment_{unique_id}"
+            priority_key = f"additional_comment_priority_{unique_id}"
+            save_button_key = f"save_additional_{unique_id}"
+            
+            # Text area for comments
+            comment = st.text_area(
+                "Add any additional comments for this component:",
+                value=st.session_state.get(comment_key, ""),
+                key=comment_key,
+                height=100,
+                placeholder="Add any additional comments or notes for this component..."
+            )
+            
+            # Priority selection with radio buttons
+            if priority_key not in st.session_state:
+                st.session_state[priority_key] = "important"
+            
+            priority = st.radio(
+                "Priority:",
+                options=["normal", "important", "mandatory"],
+                format_func=lambda x: {
+                    "normal": "💡 Normal",
+                    "important": "⚠️ Important (Can be done later)",
+                    "mandatory": "🔴 Mandatory (Blocks release)"
+                }[x],
+                key=priority_key,
+                index=["normal", "important", "mandatory"].index(st.session_state.get(priority_key, "important")),
+                horizontal=True
+            )
+            
+            # Save button
+            if st.button(f"💾 Save Additional Comment", key=save_button_key):
+                if comment.strip():
+                    comment_data = {
+                        "comment": comment,
+                        "component": component_name,
+                        "sub_component": "",
+                        "priority": priority,
+                        "timestamp": datetime.now().isoformat()
+                    }
+                    
+                    # Store in session state
+                    manual_comments_key = f"manual_comments_{full_version_id}"
+                    if manual_comments_key not in st.session_state:
+                        st.session_state[manual_comments_key] = []
+                    st.session_state[manual_comments_key].append(comment_data)
+                    
+                    # Save to file
+                    recommendations = {
+                        "version_id": version_id,
+                        "component": component_name,
+                        "selected_comments": [comment_data],
+                        "timestamp": datetime.now().isoformat()
+                    }
+                    save_mandatory_recommendations(recommendations)
+                    
+                    # Clear the text area by deleting the key from session state
+                    # This allows the widget to reset to empty on next render
+                    if comment_key in st.session_state:
+                        del st.session_state[comment_key]
+                    st.success(f"✅ Additional comment saved as {priority}!")
+                    st.rerun()
+                else:
+                    st.warning("Please enter a comment before saving.")
+
+def render_component_grid(component_data, version_id):
+    """Render component status grid with visual indicators and expandable breakdowns"""
+    st.markdown("### 📊 Component Status Overview")
+    
+    # Traffic light status row
+    status_icons = " ".join([comp['icon'] for comp in component_data])
+    status_names = " | ".join([comp['name'] for comp in component_data])
+    
+    st.markdown(f"""
+        <div style="background: #f8f9fa; padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem;">
+            <div style="font-size: 1.5rem; text-align: center; margin-bottom: 0.5rem;">
+                {status_icons}
+            </div>
+            <div style="font-size: 0.9rem; color: #666; text-align: center;">
+                {status_names}
+            </div>
+        </div>
+    """, unsafe_allow_html=True)
+    
+    # Component cards in grid (2 rows of 3)
+    cols1 = st.columns(3)
+    cols2 = st.columns(3)
+    
+    for idx, comp in enumerate(component_data):
+        cols = cols1 if idx < 3 else cols2
+        col_idx = idx if idx < 3 else idx - 3
+        
+        with cols[col_idx]:
+            # Determine status text and color
+            if comp['meets_target']:
+                status_text = "✅ Meets Standard"
+                status_color = "#10b981"
+            elif comp['score'] >= comp['target'] - 5:
+                status_text = "⚠️ Close to Target"
+                status_color = "#f59e0b"
+            else:
+                status_text = "❌ Below Target"
+                status_color = "#ef4444"
+            
+            gap = comp['score'] - comp['target']
+            gap_text = f"({gap:+.0f}%)" if gap != 0 else "(On Target)"
+            
+            # Short name for display
+            short_name = comp['name'].replace(' Cases Coverage', '').replace(' Vulnerability', '')
+            
+            # Component card
+            st.markdown(f"""
+                <div style="background: white; 
+                            padding: 1.5rem; 
+                            border-radius: 10px; 
+                            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+                            border-left: 4px solid {status_color};
+                            margin-bottom: 1rem;
+                            height: 100%;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                        <h3 style="margin: 0; font-size: 1rem; color: #333;">{short_name}</h3>
+                        <span style="font-size: 1.8rem;">{comp['icon']}</span>
+                    </div>
+                    <div style="font-size: 2rem; font-weight: bold; color: {status_color}; margin-bottom: 0.5rem;">
+                        {comp['score']}%
+                    </div>
+                    <div style="margin-bottom: 0.5rem;">
+                        <div style="background: #f0f0f0; border-radius: 5px; height: 10px; overflow: hidden;">
+                            <div style="background: {status_color}; height: 100%; width: {comp['score']}%; transition: width 0.3s;"></div>
+                        </div>
+                    </div>
+                    <div style="font-size: 0.8rem; color: #666; margin-bottom: 0.3rem;">
+                        Target: {comp['target']}% {gap_text}
+                    </div>
+                    <div style="font-size: 0.85rem; color: {status_color}; font-weight: 500;">
+                        {status_text}
+                    </div>
+                </div>
+            """, unsafe_allow_html=True)
+            
+            # Button to view breakdown (will show full width below grid)
+            breakdown_key = f"show_breakdown_{version_id}_{comp['key']}"
+            if st.button(f"🔍 View Score Breakdown", key=f"btn_{version_id}_{comp['key']}", use_container_width=True):
+                st.session_state[breakdown_key] = not st.session_state.get(breakdown_key, False)
+    
+    # Show breakdowns in full width below the grid
+    for idx, comp in enumerate(component_data):
+        breakdown_key = f"show_breakdown_{version_id}_{comp['key']}"
+        if st.session_state.get(breakdown_key, False):
+            st.markdown("---")
+            # Use container to isolate each breakdown and prevent key collisions
+            with st.container():
+                # Get breakdown data
+                breakdown_data_key = f"breakdown_{version_id}_{comp['key']}"
+                if breakdown_data_key not in st.session_state:
+                    with st.spinner(f"Analyzing {comp['name']}..."):
+                        breakdown = get_component_breakdown(version_id, comp['key'], comp['name'])
+                        st.session_state[breakdown_data_key] = breakdown
+                else:
+                    breakdown = st.session_state[breakdown_data_key]
+                
+                # Use index and component key to ensure uniqueness - idx ensures each breakdown has unique keys
+                render_component_breakdown(version_id, comp['name'], comp['key'], breakdown, version_id, f"_idx{idx}")
+
+def render_checklist_view(component_data):
+    """Render checklist view for component standards"""
+    st.markdown("### ✅ Review Checklist")
+    
+    checklist_items = []
+    for comp in component_data:
+        if comp['meets_target']:
+            icon = "✅"
+            status = "meets standards"
+        else:
+            icon = "⚠️"
+            status = "needs improvement"
+        
+        checklist_items.append(
+            f"{icon} **{comp['name']}** {status} ({comp['score']}% {'≥' if comp['meets_target'] else '<'} {comp['target']}%)"
+        )
+    
+    for item in checklist_items:
+        st.markdown(f"- {item}")
+
+def render_current_review_analytics(version_id, components):
+    """Render enhanced analytics for the current review version"""
+    # Calculate component statistics
+    component_data, ready_count, needs_attention_count, critical_count = calculate_component_stats(components)
+    
+    # Render component grid with breakdowns
+    render_component_grid(component_data, version_id)
+    
+    st.markdown("<br>", unsafe_allow_html=True)
+    
+    # Render checklist view
+    render_checklist_view(component_data)
 
 def render_current_review(version):
     """Render the current version under review with enhanced analytics"""
@@ -388,83 +715,97 @@ def render_current_review(version):
     version_date = version['date']
     overall_score = version['overall_score']
     
-    # Version card
-    st.markdown(f"""
-        <div class="version-card">
-            <div class="version-header">
-                <div class="version-title">📦 {version_name}</div>
-                <div class="overall-score">{format_score(overall_score)}</div>
-            </div>
-            <div style="opacity: 0.9;">📅 {version_date} | Status: {version.get('status', 'Unknown')}</div>
-        </div>
-    """, unsafe_allow_html=True)
-    
     # Get component scores
     components = get_component_scores(version_id)
+    
+    # Calculate statistics
+    component_data, ready_count, needs_attention_count, critical_count = calculate_component_stats(components)
+    
+    # Render status dashboard card
+    render_status_dashboard_card(version_name, version_date, overall_score, ready_count, needs_attention_count, critical_count)
     
     # Enhanced Analytics Section
     render_current_review_analytics(version_id, components)
     
+    # Manager's Comments & Recommendations Section
     st.markdown("---")
-    st.markdown("### 📋 Component Details & Recommendations")
+    st.markdown("### 💬 Manager's Comments & Recommendations")
     
-    # Component tabs
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-        "📝 Code Quality",
-        "📊 Logging",
-        "📚 Documentation",
-        "🧪 Test Coverage",
-        "✅ QA Remarks",
-        "🔒 Security"
-    ])
+    saved_comments_key = f"saved_comments_{version_id}"
+    saved_comments = st.session_state.get(saved_comments_key, [])
+    manual_comments_key = f"manual_comments_{version_id}"
+    manual_comments = st.session_state.get(manual_comments_key, [])
     
-    with tab1:
-        render_component_scores(
-            version_id,
-            "Code Quality",
-            components.get("code_quality", {}),
-            components.get("code_quality_history", [])
-        )
+    all_comments = saved_comments + manual_comments
     
-    with tab2:
-        render_component_scores(
-            version_id,
-            "Logging",
-            components.get("logging", {}),
-            components.get("logging_history", [])
-        )
+    if all_comments:
+        # Group by priority
+        mandatory_comments = [c for c in all_comments if c.get("priority") == "mandatory"]
+        important_comments = [c for c in all_comments if c.get("priority") == "important"]
+        normal_comments = [c for c in all_comments if c.get("priority") == "normal"]
+        
+        if mandatory_comments:
+            st.markdown("#### 🔴 Mandatory Comments (Blocks Release)")
+            for idx, comment_data in enumerate(mandatory_comments, 1):
+                component = comment_data.get("component", "Unknown")
+                sub_component = comment_data.get("sub_component", "")
+                comment_text = comment_data.get("comment", "")
+                sub_comp_text = f" → {sub_component}" if sub_component else ""
+                st.markdown(f"{idx}. **{comment_text}**")
+                st.caption(f"Component: {component}{sub_comp_text}")
+        
+        if important_comments:
+            st.markdown("#### ⚠️ Important Comments (Can be done later)")
+            for idx, comment_data in enumerate(important_comments, 1):
+                component = comment_data.get("component", "Unknown")
+                sub_component = comment_data.get("sub_component", "")
+                comment_text = comment_data.get("comment", "")
+                sub_comp_text = f" → {sub_component}" if sub_component else ""
+                st.markdown(f"{idx}. **{comment_text}**")
+                st.caption(f"Component: {component}{sub_comp_text}")
+        
+        if normal_comments:
+            st.markdown("#### 💡 Normal Comments")
+            for idx, comment_data in enumerate(normal_comments, 1):
+                component = comment_data.get("component", "Unknown")
+                sub_component = comment_data.get("sub_component", "")
+                comment_text = comment_data.get("comment", "")
+                sub_comp_text = f" → {sub_component}" if sub_component else ""
+                st.markdown(f"{idx}. **{comment_text}**")
+                st.caption(f"Component: {component}{sub_comp_text}")
+    else:
+        st.info("No comments selected yet. Select comments from the score breakdowns above or add manual comments below.")
     
-    with tab3:
-        render_component_scores(
-            version_id,
-            "Documentation",
-            components.get("documentation", {}),
-            components.get("documentation_history", [])
-        )
+    # Approval Section
+    st.markdown("---")
+    st.markdown("### ✅ Review Approval")
     
-    with tab4:
-        render_component_scores(
-            version_id,
-            "Test Cases Coverage",
-            components.get("test_coverage", {}),
-            components.get("test_coverage_history", [])
-        )
+    # Reuse comments data from above
+    if all_comments:
+        mandatory_comments = [c for c in all_comments if c.get("priority") == "mandatory"]
+    else:
+        mandatory_comments = []
     
-    with tab5:
-        render_component_scores(
-            version_id,
-            "QA Remarks",
-            components.get("qa_remarks", {}),
-            components.get("qa_remarks_history", [])
-        )
-    
-    with tab6:
-        render_component_scores(
-            version_id,
-            "Security Vulnerability",
-            components.get("security", {}),
-            components.get("security_history", [])
-        )
+    if mandatory_comments:
+        st.warning(f"⚠️ **Cannot approve release**: {len(mandatory_comments)} mandatory comment(s) must be resolved first.")
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("🔄 Move to Development Stage", key=f"move_to_dev_blocked_{version_id}", use_container_width=True, type="primary"):
+                st.success("✅ Version moved to development stage. All mandatory comments must be resolved before approval.")
+                # Here you would typically update the version status in your backend
+        with col2:
+            st.button("❌ Cancel", key=f"cancel_{version_id}", use_container_width=True, disabled=True)
+    else:
+        st.success("✅ **Ready for approval**: No mandatory comments found.")
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("✅ Approve Release", key=f"approve_{version_id}", use_container_width=True, type="primary"):
+                st.success("✅ Release approved! Version is ready for deployment.")
+                # Here you would typically update the version status in your backend
+        with col2:
+            if st.button("🔄 Move to Development Stage", key=f"move_to_dev_ready_{version_id}", use_container_width=True):
+                st.info("ℹ️ Version moved to development stage for further work.")
+                # Here you would typically update the version status in your backend
 
 def render_historical_comparison():
     """Render historical version comparison with line charts"""

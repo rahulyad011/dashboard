@@ -93,3 +93,54 @@ The UI can be customized by modifying:
 - Mandatory recommendations are appended to `MANDATORY_RECOMMENDATIONS.md`
 - Individual recommendation files are named: `{version_id}_{component}_{timestamp}.md`
 
+## Review Documentation Structure
+
+The dashboard analyzes review documentation files to generate transparent score breakdowns. Place your review documentation files in the `docs/` folder:
+
+### Expected File Structure:
+```
+docs/
+├── {version_id}/
+│   ├── code_quality.md
+│   ├── logging.md
+│   ├── documentation.md
+│   ├── test_coverage.md
+│   ├── qa_remarks.md
+│   └── security.md
+```
+
+### Alternative Structure:
+```
+docs/
+├── {version_id}_code_quality.md
+├── {version_id}_logging.md
+├── {version_id}_documentation.md
+├── {version_id}_test_coverage.md
+├── {version_id}_qa_remarks.md
+└── {version_id}_security.md
+```
+
+### OpenAI Integration
+
+1. Create a `.env` file in the project root:
+```bash
+OPENAI_API_KEY=your_openai_api_key_here
+```
+
+2. The LLM will analyze review documentation and provide:
+   - Overall component score (0-100)
+   - Sub-component scores with justifications
+   - Manager-level review comments
+
+3. If OpenAI is not configured or documentation is missing, placeholder data will be shown.
+
+### Score Transparency
+
+Click on any component card to see:
+- Overall score breakdown
+- Sub-component scores (5 sub-components per main component)
+- Justification for each sub-component score
+- Manager review comments
+
+This provides full transparency into how each score was calculated.
+
