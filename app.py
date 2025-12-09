@@ -85,11 +85,19 @@ st.markdown("""
         margin: 1rem 0;
     }
     .info-box {
-        background: #d1ecf1;
+        background: #f8f9fa;
         border: 2px solid #17a2b8;
         border-radius: 8px;
         padding: 1rem;
         margin: 1rem 0;
+        color: #333;
+    }
+    .info-box strong {
+        color: #17a2b8;
+        font-size: 1.1rem;
+    }
+    .info-box br {
+        line-height: 1.8;
     }
     </style>
 """, unsafe_allow_html=True)
