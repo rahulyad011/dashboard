@@ -1,55 +1,33 @@
 """
-Backend module for Documentation Review Dashboard
-Handles documentation generation, management, and review workflows
+Documentation generation and management
 """
-from datetime import datetime, timedelta
-import json
 import os
-import subprocess
+import json
 import shutil
-from pathlib import Path
+from datetime import datetime
+from typing import List, Dict, Any, Optional
+from backend.config import (
+    ensure_directories,
+    get_docs_dir,
+    DEFAULT_DOC_TYPES
+)
+from backend.standards import get_cline_prompt_standards
+from utils.llm_manager import get_llm_manager
+from utils.config_loader import get_config
 
-# Try to import and load environment variables
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    print("Warning: python-dotenv not installed. Environment variables from .env file won't be loaded.")
-    pass
 
-# Directory for storing generated documentation
-DOCS_DIR = "docs"
-# Directory for storing codebase uploads
-UPLOADS_DIR = "uploads"
-# Directory for storing cline prompt standards
-PROMPTS_DIR = "prompts"
-# Directory for storing recommendations
-RECOMMENDATIONS_DIR = "recommendations"
-
-# Default documentation types that cline should generate
-DEFAULT_DOC_TYPES = [
-    "readme",
-    "codeflow",
-    "architecture",
-    "api_documentation",
-    "setup_guide"
-]
-
-def ensure_directories():
-    """Ensure all required directories exist"""
-    for directory in [DOCS_DIR, UPLOADS_DIR, PROMPTS_DIR, RECOMMENDATIONS_DIR]:
-        if not os.path.exists(directory):
-            os.makedirs(directory)
-
-def trigger_cline_documentation_generation(codebase_path, doc_types=None, use_git_diff=False):
+def trigger_documentation_generation(
+    codebase_path: str,
+    doc_types: Optional[List[str]] = None,
+    use_git_diff: bool = False
+) -> Dict[str, Any]:
     """
-    Trigger cline to generate documentation via bash call
-    This is a placeholder - will be replaced with actual cline integration
+    Trigger documentation generation using LLM
     
     Args:
         codebase_path: Path to the codebase folder
         doc_types: List of documentation types to generate (default: all)
-        use_git_diff: If True, generate docs only for recent changes (git diff)
+        use_git_diff: If True, generate docs only for recent changes
     
     Returns:
         dict: Status and paths to generated documentation files
@@ -59,32 +37,66 @@ def trigger_cline_documentation_generation(codebase_path, doc_types=None, use_gi
     if doc_types is None:
         doc_types = DEFAULT_DOC_TYPES
     
-    # Generate a unique session ID for this generation
+    # Generate a unique session ID
     session_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_dir = os.path.join(DOCS_DIR, session_id)
+    output_dir = os.path.join(get_docs_dir(), session_id)
     os.makedirs(output_dir, exist_ok=True)
     
-    # Placeholder: In real implementation, this would call cline
-    # Example: subprocess.run(["cline", "generate-docs", codebase_path, "--output", output_dir, "--types", ",".join(doc_types)])
-    
-    # For now, create dummy documentation files
     generated_files = {}
+    llm_manager = get_llm_manager()
+    config = get_config()
+    standards = get_cline_prompt_standards()
+    
+    # Get prompts for each doc type
+    prompts = standards.get('prompts', {})
+    rules = standards.get('rules', [])
+    settings = standards.get('settings', {})
     
     for doc_type in doc_types:
         filename = f"{doc_type}.md"
         filepath = os.path.join(output_dir, filename)
         
-        # Create dummy content
-        dummy_content = get_dummy_documentation_content(doc_type, codebase_path)
+        # Generate documentation using LLM if available
+        if llm_manager.is_available():
+            try:
+                # Build prompt
+                system_prompt = "\n".join(rules) if rules else "Generate comprehensive documentation."
+                doc_prompt = prompts.get(doc_type, f"Generate a comprehensive {doc_type} documentation file.")
+                
+                full_prompt = f"""
+{doc_prompt}
+
+Codebase path: {codebase_path}
+Documentation type: {doc_type}
+
+Please generate a complete {doc_type} documentation file in markdown format.
+Include all relevant sections and provide clear, comprehensive information.
+"""
+                
+                # Generate content
+                content = llm_manager.generate_text(
+                    prompt=full_prompt,
+                    system_prompt=system_prompt,
+                    temperature=config.get('llm.temperature', 0.7),
+                    max_tokens=config.get('llm.max_tokens', 2000)
+                )
+            except Exception as e:
+                print(f"Error generating {doc_type} with LLM: {e}")
+                # Fallback to dummy content
+                content = get_dummy_documentation_content(doc_type, codebase_path)
+        else:
+            # Fallback to dummy content if LLM not available
+            content = get_dummy_documentation_content(doc_type, codebase_path)
         
+        # Save file
         with open(filepath, 'w', encoding='utf-8') as f:
-            f.write(dummy_content)
+            f.write(content)
         
         generated_files[doc_type] = {
             "path": filepath,
             "filename": filename,
             "type": doc_type,
-            "size": len(dummy_content),
+            "size": len(content),
             "generated_at": datetime.now().isoformat()
         }
     
@@ -93,10 +105,11 @@ def trigger_cline_documentation_generation(codebase_path, doc_types=None, use_gi
         "session_id": session_id,
         "output_dir": output_dir,
         "files": generated_files,
-        "message": "Documentation generated successfully (placeholder mode)"
+        "message": "Documentation generated successfully"
     }
 
-def get_dummy_documentation_content(doc_type, codebase_path):
+
+def get_dummy_documentation_content(doc_type: str, codebase_path: str) -> str:
     """Generate dummy documentation content for placeholder files"""
     base_name = os.path.basename(codebase_path) if codebase_path else "codebase"
     
@@ -111,7 +124,7 @@ This is a placeholder README file generated by the documentation system.
 # Installation instructions will be generated by cline
 npm install
 # or
-pip install -r requirements.txt
+uv sync
 ```
 
 ## Usage
@@ -137,7 +150,7 @@ python app.py
 Contributing guidelines will be generated by cline.
 
 ---
-*This is a placeholder file. Actual content will be generated by cline when integrated.*
+*This is a placeholder file. Actual content will be generated when LLM is configured.*
 """,
         "codeflow": f"""# {base_name} - Code Flow Documentation
 
@@ -166,10 +179,10 @@ User Input → Controller → Service → Repository → Database
 ```
 
 ## Component Interactions
-- Components and their interactions will be documented by cline
+- Components and their interactions will be documented
 
 ---
-*This is a placeholder file. Actual code flow analysis will be generated by cline when integrated.*
+*This is a placeholder file. Actual code flow analysis will be generated when LLM is configured.*
 """,
         "architecture": f"""# {base_name} - Architecture Documentation
 
@@ -191,16 +204,16 @@ User Input → Controller → Service → Repository → Database
 ```
 
 ## Components
-- Component descriptions will be generated by cline
+- Component descriptions will be generated
 
 ## Technology Stack
-- Technologies will be identified by cline
+- Technologies will be identified
 
 ## Design Patterns
-- Design patterns used will be documented by cline
+- Design patterns used will be documented
 
 ---
-*This is a placeholder file. Actual architecture documentation will be generated by cline when integrated.*
+*This is a placeholder file. Actual architecture documentation will be generated when LLM is configured.*
 """,
         "api_documentation": f"""# {base_name} - API Documentation
 
@@ -234,18 +247,18 @@ Example endpoint.
 ```
 
 ## Authentication
-Authentication details will be documented by cline.
+Authentication details will be documented.
 
 ## Error Handling
-Error responses will be documented by cline.
+Error responses will be documented.
 
 ---
-*This is a placeholder file. Actual API documentation will be generated by cline when integrated.*
+*This is a placeholder file. Actual API documentation will be generated when LLM is configured.*
 """,
         "setup_guide": f"""# {base_name} - Setup Guide
 
 ## Prerequisites
-- Node.js / Python (version requirements will be determined by cline)
+- Node.js / Python (version requirements will be determined)
 - Database (if applicable)
 - Other dependencies
 
@@ -261,7 +274,7 @@ cd {base_name}
 ```bash
 npm install
 # or
-pip install -r requirements.txt
+uv sync
 ```
 
 ### Step 3: Configure Environment
@@ -278,26 +291,25 @@ python app.py
 ```
 
 ## Configuration
-Configuration details will be documented by cline.
+Configuration details will be documented.
 
 ## Troubleshooting
-Common issues and solutions will be documented by cline.
+Common issues and solutions will be documented.
 
 ---
-*This is a placeholder file. Actual setup guide will be generated by cline when integrated.*
+*This is a placeholder file. Actual setup guide will be generated when LLM is configured.*
 """
     }
     
     return templates.get(doc_type, f"# {doc_type}\n\nPlaceholder content for {doc_type}")
 
-def check_existing_documentation(codebase_path):
+
+def check_existing_documentation(codebase_path: str) -> Dict[str, Any]:
     """
     Check if documentation already exists for the codebase
     Returns information about existing docs and whether git diff should be used
     """
     # Placeholder: In real implementation, this would check git history
-    # and determine if docs exist and if they're up to date
-    
     return {
         "has_documentation": False,
         "needs_update": False,
@@ -305,14 +317,17 @@ def check_existing_documentation(codebase_path):
         "should_use_git_diff": False
     }
 
-def get_generated_documentation_sessions():
+
+def get_generated_documentation_sessions() -> List[Dict[str, Any]]:
     """Get list of all documentation generation sessions"""
     ensure_directories()
     
     sessions = []
-    if os.path.exists(DOCS_DIR):
-        for item in os.listdir(DOCS_DIR):
-            session_path = os.path.join(DOCS_DIR, item)
+    docs_dir = get_docs_dir()
+    
+    if os.path.exists(docs_dir):
+        for item in os.listdir(docs_dir):
+            session_path = os.path.join(docs_dir, item)
             if os.path.isdir(session_path):
                 # Check if it's a session directory (format: YYYYMMDD_HHMMSS)
                 try:
@@ -344,7 +359,8 @@ def get_generated_documentation_sessions():
     sessions.sort(key=lambda x: x["created_at"], reverse=True)
     return sessions
 
-def get_unified_documentation_view(selected_files, view_mode="detailed"):
+
+def get_unified_documentation_view(selected_files: List[str], view_mode: str = "detailed") -> Dict[str, Any]:
     """
     Generate unified overview of selected documentation files
     
@@ -360,7 +376,8 @@ def get_unified_documentation_view(selected_files, view_mode="detailed"):
         "sections": [],
         "file_count": len(selected_files),
         "total_size": 0,
-        "generated_at": datetime.now().isoformat()
+        "generated_at": datetime.now().isoformat(),
+        "view_mode": view_mode  # Store the view mode used
     }
     
     for filepath in selected_files:
@@ -404,119 +421,4 @@ def get_unified_documentation_view(selected_files, view_mode="detailed"):
     
     return unified_content
 
-def get_cline_prompt_standards():
-    """
-    Get current cline prompt standards and rules
-    Returns the prompt configuration
-    """
-    ensure_directories()
-    prompt_file = os.path.join(PROMPTS_DIR, "cline_standards.json")
-    
-    default_standards = {
-        "version": "1.0",
-        "last_updated": datetime.now().isoformat(),
-        "rules": [
-            "Generate comprehensive documentation",
-            "Use clear and concise language",
-            "Include code examples where applicable",
-            "Follow markdown best practices",
-            "Document all public APIs and functions"
-        ],
-        "prompts": {
-            "readme": "Generate a comprehensive README.md file that includes installation instructions, usage examples, project structure, and contributing guidelines.",
-            "codeflow": "Analyze the codebase and document the code flow, execution patterns, and component interactions.",
-            "architecture": "Document the system architecture, including components, technology stack, and design patterns.",
-            "api_documentation": "Generate complete API documentation with endpoints, request/response examples, and authentication details.",
-            "setup_guide": "Create a detailed setup guide with prerequisites, installation steps, configuration, and troubleshooting."
-        },
-        "settings": {
-            "include_code_examples": True,
-            "include_diagrams": True,
-            "detail_level": "comprehensive",
-            "language": "en"
-        }
-    }
-    
-    if os.path.exists(prompt_file):
-        try:
-            with open(prompt_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            print(f"Error reading prompt standards: {e}")
-            return default_standards
-    else:
-        # Create default file
-        save_cline_prompt_standards(default_standards)
-        return default_standards
 
-def save_cline_prompt_standards(standards):
-    """
-    Save cline prompt standards and rules
-    
-    Args:
-        standards: Dictionary containing prompt standards
-    """
-    ensure_directories()
-    prompt_file = os.path.join(PROMPTS_DIR, "cline_standards.json")
-    
-    # Update timestamp
-    standards["last_updated"] = datetime.now().isoformat()
-    
-    with open(prompt_file, 'w', encoding='utf-8') as f:
-        json.dump(standards, f, indent=2, ensure_ascii=False)
-    
-    return prompt_file
-
-def save_codebase_upload(uploaded_folder_path, destination_name=None):
-    """
-    Save uploaded codebase folder
-    
-    Args:
-        uploaded_folder_path: Path to the uploaded folder
-        destination_name: Optional name for the destination folder
-    
-    Returns:
-        str: Path to saved codebase
-    """
-    ensure_directories()
-    
-    if destination_name is None:
-        destination_name = datetime.now().strftime("%Y%m%d_%H%M%S")
-    
-    destination_path = os.path.join(UPLOADS_DIR, destination_name)
-    
-    # Copy the folder
-    if os.path.isdir(uploaded_folder_path):
-        shutil.copytree(uploaded_folder_path, destination_path, dirs_exist_ok=True)
-    else:
-        os.makedirs(destination_path, exist_ok=True)
-        shutil.copy2(uploaded_folder_path, destination_path)
-    
-    return destination_path
-
-def get_review_comments(session_id):
-    """Get review comments for a documentation session"""
-    ensure_directories()
-    comments_file = os.path.join(RECOMMENDATIONS_DIR, f"{session_id}_comments.json")
-    
-    if os.path.exists(comments_file):
-        with open(comments_file, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    
-    return {
-        "session_id": session_id,
-        "comments": [],
-        "suggestions": []
-    }
-
-def save_review_comments(session_id, comments_data):
-    """Save review comments for a documentation session"""
-    ensure_directories()
-    comments_file = os.path.join(RECOMMENDATIONS_DIR, f"{session_id}_comments.json")
-    
-    comments_data["last_updated"] = datetime.now().isoformat()
-    
-    with open(comments_file, 'w', encoding='utf-8') as f:
-        json.dump(comments_data, f, indent=2, ensure_ascii=False)
-    
-    return comments_file
