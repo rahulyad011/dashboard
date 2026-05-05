@@ -1,0 +1,136 @@
+# DocuGen Studio Configuration
+
+# Application Settings
+app:
+  name: "DocuGen Studio"
+  version: "2.0"
+  default_landing_page: "unified_view"  # unified_view or stage1
+  enable_progressive_disclosure: true
+
+# Directory Configuration
+directories:
+  docs: "docs"
+  uploads: "uploads"
+  prompts: "prompts"
+  recommendations: "recommendations"
+  config: "config"
+
+# Documentation Types
+documentation:
+  default_types:
+    - "readme"
+    - "codeflow"
+    - "architecture"
+    - "api_documentation"
+    - "setup_guide"
+  
+  # Required sections for each document type
+  required_sections:
+    readme:
+      - "Overview"
+      - "Installation"
+      - "Usage"
+      - "Project Structure"
+      - "Features"
+      - "Contributing"
+    codeflow:
+      - "Overview"
+      - "Main Entry Points"
+      - "Key Workflows"
+      - "Data Flow"
+      - "Component Interactions"
+    architecture:
+      - "System Architecture"
+      - "High-Level Overview"
+      - "Components"
+      - "Technology Stack"
+      - "Design Patterns"
+    api_documentation:
+      - "API Endpoints"
+      - "Request/Response"
+      - "Authentication"
+      - "Error Handling"
+    setup_guide:
+      - "Prerequisites"
+      - "Installation Steps"
+      - "Configuration"
+      - "Troubleshooting"
+
+# LLM Configuration
+llm:
+  # Default model (used with LiteLLM)
+  model_name: "openai/gpt-4o-mini"  # Can be openai/gpt-4, openai/gpt-4o-mini, gemini/gemini-2.0-flash-001, etc.
+  
+  # OCI GenAI Configuration
+  oci:
+    enabled: false  # Set to true to enable OCI GenAI
+    model_id: "cohere.command-r-plus"  # OCI model ID
+    endpoint: ""  # OCI GenAI endpoint (or use OCI_GENAI_ENDPOINT env var)
+    compartment_id: ""  # OCI compartment ID (or use OCI_COMPARTMENT_ID env var)
+    max_tokens: 2000
+  
+  # Generation settings
+  temperature: 0.7
+  max_tokens: 2000
+  timeout: 300  # seconds
+
+# Quality Scoring Configuration
+quality:
+  # Rating thresholds (0-1 scale)
+  thresholds:
+    excellent: 0.85
+    good: 0.70
+    fair: 0.50
+    poor: 0.30
+  
+  # Sub-component weights (must sum to 1.0)
+  weights:
+    completeness: 0.30
+    quality: 0.25
+    accuracy: 0.25
+    usability: 0.20
+  
+  # Scoring criteria
+  criteria:
+    completeness:
+      section_presence: 0.40
+      section_completeness: 0.30
+      required_elements: 0.30
+    quality:
+      clarity: 0.30
+      structure: 0.25
+      code_examples: 0.25
+      formatting: 0.20
+    accuracy:
+      code_references: 0.40
+      up_to_date: 0.30
+      consistency: 0.30
+    usability:
+      actionable: 0.30
+      examples: 0.25
+      troubleshooting: 0.25
+      navigation: 0.20
+
+# UI Configuration
+ui:
+  # Rating badge colors
+  rating_colors:
+    excellent: "#28a745"  # Green
+    good: "#ffc107"       # Yellow
+    fair: "#fd7e14"       # Orange
+    poor: "#dc3545"       # Red
+    incomplete: "#6c757d" # Gray
+  
+  # Empty state messages
+  empty_state:
+    title: "No Documentation Generated Yet"
+    message: "Start by generating documentation in Stage 1."
+    button_text: "Go to Stage 1"
+
+# Feature Flags
+features:
+  enable_quality_scoring: true
+  enable_llm_generation: true
+  enable_oci_genai: true
+  enable_comparison_view: false
+  enable_export_reports: false

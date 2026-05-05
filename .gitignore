@@ -32,3 +32,17 @@ Thumbs.db
 # Logs
 *.log
 
+# Environment variables
+.env
+.env.local
+
+# Recommendations
+recommendations/
+
+# Uploads (user-uploaded codebases)
+uploads/
+
+# Generated documentation (optional - uncomment if you don't want to track generated docs)
+docs/
+
+# Keep prompts/ directory tracked (configuration files)

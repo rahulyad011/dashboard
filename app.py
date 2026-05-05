@@ -1,24 +1,44 @@
+"""
+DocuGen Studio - Documentation Generation & Review Platform
+Restructured with YAML config, modular backend, and quality scoring
+"""
 import streamlit as st
 import pandas as pd
 from datetime import datetime
 from backend import (
-    get_review_versions,
-    get_component_scores,
-    save_mandatory_recommendations,
-    get_latest_review_version,
-    get_all_versions_for_comparison
+    trigger_documentation_generation,
+    get_generated_documentation_sessions,
+    get_unified_documentation_view,
+    get_cline_prompt_standards,
+    save_cline_prompt_standards,
+    check_existing_documentation,
+    get_review_comments,
+    save_review_comments,
+    ensure_directories,
+    DEFAULT_DOC_TYPES,
+    analyze_document_quality,
+    get_session_quality_summary,
+    generate_ai_recommendations
 )
+from utils.config_loader import get_config
 import json
-import plotly.express as px
-import plotly.graph_objects as go
+import os
+import tempfile
+import shutil
+import zipfile
 
 # Page configuration
 st.set_page_config(
-    page_title="Manager Review Dashboard",
-    page_icon="📊",
+    page_title="DocuGen Studio",
+    page_icon="📚",
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# Load configuration
+config = get_config()
+default_landing = config.get('app.default_landing_page', 'unified_view')
+enable_progressive = config.get('app.enable_progressive_disclosure', True)
 
 # Custom CSS for attractive UI
 st.markdown("""
@@ -31,32 +51,20 @@ st.markdown("""
         padding: 1rem 0;
         margin-bottom: 2rem;
     }
-    .version-card {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        padding: 1.5rem;
-        border-radius: 15px;
-        margin-bottom: 1.5rem;
-        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-        color: white;
-    }
-    .version-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 1rem;
-    }
-    .version-title {
-        font-size: 1.5rem;
+    .rating-badge {
+        display: inline-block;
+        padding: 0.25rem 0.75rem;
+        border-radius: 12px;
         font-weight: bold;
+        font-size: 0.85rem;
+        margin-left: 0.5rem;
     }
-    .overall-score {
-        font-size: 2rem;
-        font-weight: bold;
-        background: rgba(255, 255, 255, 0.2);
-        padding: 0.5rem 1rem;
-        border-radius: 10px;
-    }
-    .component-card {
+    .rating-excellent { background-color: #28a745; color: white; }
+    .rating-good { background-color: #ffc107; color: #000; }
+    .rating-fair { background-color: #fd7e14; color: white; }
+    .rating-poor { background-color: #dc3545; color: white; }
+    .rating-incomplete { background-color: #6c757d; color: white; }
+    .doc-card {
         background: white;
         padding: 1.5rem;
         border-radius: 10px;
@@ -64,54 +72,17 @@ st.markdown("""
         box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
         border-left: 4px solid #667eea;
     }
-    .component-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 1rem;
-    }
-    .component-name {
-        font-size: 1.2rem;
-        font-weight: bold;
-        color: #333;
-    }
-    .score-badge {
-        padding: 0.5rem 1rem;
-        border-radius: 20px;
-        font-weight: bold;
-        font-size: 1.1rem;
-    }
-    .score-excellent {
-        background: #10b981;
-        color: white;
-    }
-    .score-good {
-        background: #3b82f6;
-        color: white;
-    }
-    .score-fair {
-        background: #f59e0b;
-        color: white;
-    }
-    .score-poor {
-        background: #ef4444;
-        color: white;
-    }
-    .metric-row {
-        display: flex;
-        gap: 1rem;
+    .score-bar {
+        height: 8px;
+        background-color: #e9ecef;
+        border-radius: 4px;
+        overflow: hidden;
         margin: 0.5rem 0;
-        padding: 0.5rem;
-        background: #f8f9fa;
-        border-radius: 5px;
     }
-    .metric-label {
-        font-weight: 600;
-        color: #555;
-        min-width: 150px;
-    }
-    .metric-value {
-        color: #333;
+    .score-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+        transition: width 0.3s ease;
     }
     .stButton>button {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -126,501 +97,884 @@ st.markdown("""
         transform: translateY(-2px);
         box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
     }
-    .recommendation-box {
-        background: #fff3cd;
-        border: 2px solid #ffc107;
+    .stButton>button:disabled {
+        background: #cccccc !important;
+        color: #666666 !important;
+        cursor: not-allowed !important;
+        opacity: 0.6;
+        transform: none !important;
+        box-shadow: none !important;
+    }
+    .stButton>button:disabled:hover {
+        transform: none !important;
+        box-shadow: none !important;
+    }
+    .info-box {
+        background: #f8f9fa;
+        border: 2px solid #17a2b8;
         border-radius: 8px;
         padding: 1rem;
         margin: 1rem 0;
+        color: #333;
     }
-    .mandatory-badge {
-        background: #dc3545;
-        color: white;
-        padding: 0.25rem 0.75rem;
-        border-radius: 15px;
-        font-size: 0.85rem;
-        font-weight: bold;
-        margin-left: 0.5rem;
-    }
-    .progress-container {
-        background: #f0f0f0;
-        border-radius: 10px;
-        padding: 0.5rem;
-        margin: 0.5rem 0;
-    }
-    .progress-bar {
-        height: 25px;
-        border-radius: 10px;
-        background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        font-weight: bold;
-        transition: width 0.3s ease;
-    }
-    .stat-card {
-        background: white;
-        padding: 1rem;
-        border-radius: 10px;
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    .empty-state {
         text-align: center;
-        border-top: 4px solid #667eea;
+        padding: 4rem 2rem;
+        color: #6c757d;
+    }
+    .empty-state-icon {
+        font-size: 4rem;
+        margin-bottom: 1rem;
+    }
+    /* Reduce markdown font sizes in expanders */
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] {
+        font-size: 0.9rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] h1 {
+        font-size: 1.6rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] h2 {
+        font-size: 1.4rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] h3 {
+        font-size: 1.2rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] h4 {
+        font-size: 1.1rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] h5,
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] h6 {
+        font-size: 1rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] p {
+        font-size: 0.9rem !important;
+        line-height: 1.5 !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] code {
+        font-size: 0.85rem !important;
+    }
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] ul,
+    .streamlit-expanderContent div[data-testid="stMarkdownContainer"] ol {
+        font-size: 0.9rem !important;
+    }
+    .comment-mandatory {
+        border-left: 4px solid #dc3545;
+        background-color: #fff5f5;
+        padding: 0.75rem;
+        margin: 0.5rem 0;
+        border-radius: 4px;
+    }
+    .comment-important {
+        border-left: 4px solid #ffc107;
+        background-color: #fffbf0;
+        padding: 0.75rem;
+        margin: 0.5rem 0;
+        border-radius: 4px;
     }
     </style>
 """, unsafe_allow_html=True)
 
-def get_score_class(score):
-    """Return CSS class based on score value"""
-    if score >= 90:
-        return "score-excellent"
-    elif score >= 75:
-        return "score-good"
-    elif score >= 60:
-        return "score-fair"
-    else:
-        return "score-poor"
 
-def format_score(score):
-    """Format score with appropriate emoji"""
-    if score >= 90:
-        return f"⭐ {score}%"
-    elif score >= 75:
-        return f"✅ {score}%"
-    elif score >= 60:
-        return f"⚠️ {score}%"
-    else:
-        return f"❌ {score}%"
+def get_rating_badge_html(rating: str, icon: str) -> str:
+    """Get HTML for rating badge"""
+    rating_class = f"rating-{rating}"
+    return f'<span class="rating-badge {rating_class}">{icon} {rating.title()}</span>'
 
-def render_component_scores(version_id, component_name, scores, version_history):
-    """Render component scores with history and comment section"""
-    st.markdown(f"### {component_name}")
-    
-    # Current version score with progress bar
-    current_score = scores.get('current', 0)
-    score_class = get_score_class(current_score)
-    
-    col1, col2, col3 = st.columns([2, 1, 1])
-    with col1:
-        st.markdown(f"**Current Score:** <span class='{score_class}' style='padding: 0.5rem 1rem; border-radius: 20px; display: inline-block;'>{format_score(current_score)}</span>", unsafe_allow_html=True)
-        # Progress bar
-        st.progress(current_score / 100)
-    with col2:
-        if st.button("📊 View History", key=f"history_{version_id}_{component_name}", use_container_width=True):
-            st.session_state[f"show_history_{version_id}_{component_name}"] = not st.session_state.get(f"show_history_{version_id}_{component_name}", False)
-    with col3:
-        if st.button("📈 Chart View", key=f"chart_{version_id}_{component_name}", use_container_width=True):
-            st.session_state[f"show_chart_{version_id}_{component_name}"] = not st.session_state.get(f"show_chart_{version_id}_{component_name}", False)
-    
-    # Show chart if expanded
-    if st.session_state.get(f"show_chart_{version_id}_{component_name}", False):
-        st.markdown("#### 📈 Score Trend")
-        if version_history:
-            history_df = pd.DataFrame(version_history)
-            if 'Score' in history_df.columns:
-                fig = px.line(
-                    history_df, 
-                    x='Version', 
-                    y='Score',
-                    markers=True,
-                    title=f"{component_name} Score Trend",
-                    color_discrete_sequence=['#667eea']
-                )
-                fig.update_layout(
-                    plot_bgcolor='rgba(0,0,0,0)',
-                    paper_bgcolor='rgba(0,0,0,0)',
-                    height=300
-                )
-                st.plotly_chart(fig, width='stretch', key=f"trend_chart_{version_id}_{component_name}")
-        else:
-            st.info("No chart data available")
-    
-    # Show history if expanded
-    if st.session_state.get(f"show_history_{version_id}_{component_name}", False):
-        st.markdown("#### 📈 Version History")
-        if version_history:
-            history_df = pd.DataFrame(version_history)
-            st.dataframe(history_df, width='stretch', hide_index=True)
-        else:
-            st.info("No previous versions available")
-    
-    # Component details with visual metrics
-    with st.expander(f"📋 {component_name} Details", expanded=False):
-        # Create a radar chart for component breakdown
-        if all(key in scores for key in ['code_quality', 'test_coverage', 'documentation', 'logging', 'security', 'qa_remarks']):
-            categories = ['Code Quality', 'Test Coverage', 'Documentation', 'Logging', 'Security', 'QA Remarks']
-            values = [
-                scores.get('code_quality', 0),
-                scores.get('test_coverage', 0),
-                scores.get('documentation', 0),
-                scores.get('logging', 0),
-                scores.get('security', 0),
-                scores.get('qa_remarks', 0)
-            ]
-            
-            fig = go.Figure()
-            fig.add_trace(go.Scatterpolar(
-                r=values,
-                theta=categories,
-                fill='toself',
-                name=component_name,
-                line_color='#667eea'
-            ))
-            fig.update_layout(
-                polar=dict(
-                    radialaxis=dict(
-                        visible=True,
-                        range=[0, 100]
-                    )),
-                showlegend=True,
-                title=f"{component_name} Breakdown",
-                height=400
-            )
-            st.plotly_chart(fig, width='stretch', key=f"radar_chart_{version_id}_{component_name}")
-        
-        # Metric cards
-        col1, col2, col3 = st.columns(3)
-        
-        with col1:
-            st.metric("Code Quality", f"{scores.get('code_quality', 0)}%", delta=f"{scores.get('code_quality', 0) - 75}%")
-            st.metric("Test Coverage", f"{scores.get('test_coverage', 0)}%", delta=f"{scores.get('test_coverage', 0) - 75}%")
-        
-        with col2:
-            st.metric("Documentation", f"{scores.get('documentation', 0)}%", delta=f"{scores.get('documentation', 0) - 75}%")
-            st.metric("Logging", f"{scores.get('logging', 0)}%", delta=f"{scores.get('logging', 0) - 75}%")
-        
-        with col3:
-            st.metric("Security", f"{scores.get('security', 0)}%", delta=f"{scores.get('security', 0) - 75}%")
-            st.metric("QA Remarks", f"{scores.get('qa_remarks', 0)}%", delta=f"{scores.get('qa_remarks', 0) - 75}%")
-    
-    # Comments and Recommendations Section
-    st.markdown("---")
-    st.markdown("#### 💬 Manager Comments & Recommendations")
-    
-    # Text area for comments
-    comment_key = f"comment_{version_id}_{component_name}"
-    comment = st.text_area(
-        "Add your comments:",
-        value=st.session_state.get(comment_key, ""),
-        key=comment_key,
-        height=100,
-        placeholder="e.g., Missing test cases for authentication module, README needs update..."
-    )
-    
-    # Recommendation checkboxes
-    col1, col2, col3 = st.columns(3)
-    
-    with col1:
-        missing_tests = st.checkbox(
-            "Missing Test Cases",
-            key=f"missing_tests_{version_id}_{component_name}",
-            value=st.session_state.get(f"missing_tests_{version_id}_{component_name}", False)
-        )
-    
-    with col2:
-        readme_update = st.checkbox(
-            "README Documentation Update",
-            key=f"readme_{version_id}_{component_name}",
-            value=st.session_state.get(f"readme_{version_id}_{component_name}", False)
-        )
-    
-    with col3:
-        utility_modification = st.checkbox(
-            "Code Utility Function Modification",
-            key=f"utility_{version_id}_{component_name}",
-            value=st.session_state.get(f"utility_{version_id}_{component_name}", False)
-        )
-    
-    # Mandatory recommendation toggle
-    is_mandatory = st.checkbox(
-        "Mark as Mandatory Recommendation",
-        key=f"mandatory_{version_id}_{component_name}",
-        value=st.session_state.get(f"mandatory_{version_id}_{component_name}", False)
-    )
-    
-    # Save button
-    if st.button("💾 Save Recommendations", key=f"save_{version_id}_{component_name}"):
-        recommendations = {
-            "version_id": version_id,
-            "component": component_name,
-            "comment": comment,
-            "missing_tests": missing_tests,
-            "readme_update": readme_update,
-            "utility_modification": utility_modification,
-            "is_mandatory": is_mandatory,
-            "timestamp": datetime.now().isoformat()
-        }
-        
-        if is_mandatory:
-            save_mandatory_recommendations(recommendations)
-            st.success(f"✅ Mandatory recommendation saved for {component_name}!")
-        else:
-            st.info(f"💡 Recommendation saved (non-mandatory) for {component_name}")
-    
-    st.markdown("---")
 
-def render_current_review_analytics(version_id, components):
-    """Render simple analytics for the current review version"""
-    st.markdown("### 📊 Component Scores Overview")
+def render_empty_state():
+    """Render empty state when no documentation exists"""
+    empty_config = config.get('ui.empty_state', {})
+    title = empty_config.get('title', 'No Documentation Generated Yet')
+    message = empty_config.get('message', 'Start by generating documentation in Stage 1.')
+    button_text = empty_config.get('button_text', 'Go to Stage 1')
     
-    # Component scores breakdown
-    component_names = ['Code Quality', 'Logging', 'Documentation', 'Test Cases Coverage', 'QA Remarks', 'Security Vulnerability']
-    component_keys = ['code_quality', 'logging', 'documentation', 'test_coverage', 'qa_remarks', 'security']
-    
-    # Display component scores in a simple grid with progress bars
-    cols = st.columns(3)
-    
-    for idx, (name, key) in enumerate(zip(component_names, component_keys)):
-        comp_data = components.get(key, {})
-        score = comp_data.get('current', 0)
-        score_class = get_score_class(score)
-        
-        with cols[idx % 3]:
-            st.markdown(f"**{name}**")
-            st.markdown(f"<span class='{score_class}' style='padding: 0.5rem 1rem; border-radius: 20px; display: inline-block; font-size: 1.2rem; font-weight: bold;'>{format_score(score)}</span>", unsafe_allow_html=True)
-            st.progress(score / 100)
-            st.markdown("<br>", unsafe_allow_html=True)
-
-def render_current_review(version):
-    """Render the current version under review with enhanced analytics"""
-    version_id = version['id']
-    version_name = version['name']
-    version_date = version['date']
-    overall_score = version['overall_score']
-    
-    # Version card
     st.markdown(f"""
-        <div class="version-card">
-            <div class="version-header">
-                <div class="version-title">📦 {version_name}</div>
-                <div class="overall-score">{format_score(overall_score)}</div>
-            </div>
-            <div style="opacity: 0.9;">📅 {version_date} | Status: {version.get('status', 'Unknown')}</div>
-        </div>
+    <div class="empty-state">
+        <div class="empty-state-icon">📚</div>
+        <h2>{title}</h2>
+        <p>{message}</p>
+    </div>
     """, unsafe_allow_html=True)
     
-    # Get component scores
-    components = get_component_scores(version_id)
-    
-    # Enhanced Analytics Section
-    render_current_review_analytics(version_id, components)
-    
-    st.markdown("---")
-    st.markdown("### 📋 Component Details & Recommendations")
-    
-    # Component tabs
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-        "📝 Code Quality",
-        "📊 Logging",
-        "📚 Documentation",
-        "🧪 Test Coverage",
-        "✅ QA Remarks",
-        "🔒 Security"
-    ])
-    
-    with tab1:
-        render_component_scores(
-            version_id,
-            "Code Quality",
-            components.get("code_quality", {}),
-            components.get("code_quality_history", [])
-        )
-    
-    with tab2:
-        render_component_scores(
-            version_id,
-            "Logging",
-            components.get("logging", {}),
-            components.get("logging_history", [])
-        )
-    
-    with tab3:
-        render_component_scores(
-            version_id,
-            "Documentation",
-            components.get("documentation", {}),
-            components.get("documentation_history", [])
-        )
-    
-    with tab4:
-        render_component_scores(
-            version_id,
-            "Test Cases Coverage",
-            components.get("test_coverage", {}),
-            components.get("test_coverage_history", [])
-        )
-    
-    with tab5:
-        render_component_scores(
-            version_id,
-            "QA Remarks",
-            components.get("qa_remarks", {}),
-            components.get("qa_remarks_history", [])
-        )
-    
-    with tab6:
-        render_component_scores(
-            version_id,
-            "Security Vulnerability",
-            components.get("security", {}),
-            components.get("security_history", [])
-        )
+    col1, col2, col3 = st.columns([1, 1, 1])
+    with col2:
+        if st.button(f"🚀 {button_text}", type="primary", use_container_width=True):
+            st.session_state['active_tab'] = 'stage1'
+            st.rerun()
 
-def render_historical_comparison():
-    """Render historical version comparison with line charts"""
-    st.markdown("### 📈 Historical Version Comparison")
+
+def render_stage1_documentation_generation():
+    """Render Stage 1: Codebase upload and documentation generation"""
+    st.markdown("### 📁 Stage 1: Documentation Generation")
     
-    comparison_data, all_versions = get_all_versions_for_comparison()
+    st.markdown("""
+    <div class="info-box">
+        <strong>How it works:</strong><br>
+        1. Upload your codebase folder<br>
+        2. System checks for existing documentation<br>
+        3. Generate documentation using LLM (OpenAI, Gemini, or OCI GenAI)<br>
+        4. View generated documentation files with quality ratings
+    </div>
+    """, unsafe_allow_html=True)
     
-    if not comparison_data:
-        st.warning("No historical data available for comparison.")
+    # File uploader for codebase folder
+    st.markdown("#### 📤 Upload Codebase")
+    uploaded_folder = st.file_uploader(
+        "Select codebase folder (or zip file)",
+        type=['zip', 'tar', 'gz'],
+        help="Upload your codebase as a zip file. The system will extract and analyze it."
+    )
+    
+    # Alternative: Directory path input (for local development)
+    st.markdown("---")
+    st.markdown("#### 🔗 Or Provide Codebase Path")
+    codebase_path = st.text_input(
+        "Local codebase path (optional)",
+        help="If running locally, you can provide a direct path to the codebase folder",
+        placeholder="/path/to/your/codebase"
+    )
+    
+    # Check existing documentation
+    use_git_diff = False
+    if codebase_path and os.path.exists(codebase_path):
+        doc_info = check_existing_documentation(codebase_path)
+        
+        col1, col2 = st.columns(2)
+        with col1:
+            if doc_info["has_documentation"]:
+                st.success(f"✅ Documentation exists (last updated: {doc_info.get('last_updated', 'Unknown')})")
+            else:
+                st.info("ℹ️ No existing documentation found")
+        
+        with col2:
+            use_git_diff = st.checkbox(
+                "Generate docs only for recent changes (git diff)",
+                value=doc_info.get("should_use_git_diff", False),
+                help="If checked, generate documentation only for files changed since last commit"
+            )
+    
+    # Documentation type selection
+    st.markdown("---")
+    st.markdown("#### 📝 Select Documentation Types to Generate")
+    
+    doc_types = st.multiselect(
+        "Choose which documentation files to generate:",
+        options=DEFAULT_DOC_TYPES,
+        default=DEFAULT_DOC_TYPES,
+        help="Select the types of documentation you want to generate"
+    )
+    
+    # Generate button
+    st.markdown("---")
+    col1, col2, col3 = st.columns([1, 1, 2])
+    
+    with col1:
+        generate_btn = st.button("🚀 Generate Documentation", type="primary", use_container_width=True)
+    
+    with col2:
+        if st.button("🔄 Check Status", use_container_width=True):
+            st.rerun()
+    
+    # Handle generation
+    if generate_btn:
+        if not codebase_path and not uploaded_folder:
+            st.error("❌ Please upload a codebase folder or provide a codebase path")
+        else:
+            with st.spinner("🔄 Generating documentation... This may take a few moments."):
+                try:
+                    # Handle uploaded file
+                    if uploaded_folder:
+                        with tempfile.TemporaryDirectory() as temp_dir:
+                            temp_path = os.path.join(temp_dir, uploaded_folder.name)
+                            with open(temp_path, "wb") as f:
+                                f.write(uploaded_folder.getbuffer())
+                            
+                            # Extract if zip
+                            if uploaded_folder.name.endswith('.zip'):
+                                extract_path = os.path.join(temp_dir, "extracted")
+                                os.makedirs(extract_path, exist_ok=True)
+                                with zipfile.ZipFile(temp_path, 'r') as zip_ref:
+                                    zip_ref.extractall(extract_path)
+                                codebase_path = extract_path
+                            else:
+                                codebase_path = temp_path
+                    
+                    # Trigger documentation generation
+                    result = trigger_documentation_generation(
+                        codebase_path=codebase_path,
+                        doc_types=doc_types if doc_types else DEFAULT_DOC_TYPES,
+                        use_git_diff=use_git_diff
+                    )
+                    
+                    if result["status"] == "success":
+                        st.session_state["last_generation"] = result
+                        st.session_state["last_codebase_path"] = codebase_path
+                        st.success(f"✅ Documentation generated successfully!")
+                        st.balloons()
+                        # Auto-switch to unified view
+                        st.session_state['active_tab'] = 'unified_view'
+                        st.rerun()
+                    else:
+                        st.error(f"❌ Error: {result.get('message', 'Unknown error')}")
+                
+                except Exception as e:
+                    st.error(f"❌ Error generating documentation: {str(e)}")
+    
+    # Show last generation result
+    if "last_generation" in st.session_state:
+        st.markdown("---")
+        st.markdown("#### 📋 Generated Documentation Files")
+        
+        generation = st.session_state["last_generation"]
+        files = generation.get("files", {})
+        
+        for doc_type, file_info in files.items():
+            with st.expander(f"📄 {doc_type.upper()}: {file_info['filename']}", expanded=False):
+                col1, col2 = st.columns([3, 1])
+                with col1:
+                    st.markdown(f"**Path:** `{file_info['path']}`")
+                    st.markdown(f"**Size:** {file_info['size']} bytes")
+                    st.markdown(f"**Generated:** {file_info['generated_at']}")
+                
+                with col2:
+                    if os.path.exists(file_info['path']):
+                        with open(file_info['path'], 'r', encoding='utf-8') as f:
+                            content = f.read()
+                        st.download_button(
+                            "📥 Download",
+                            content,
+                            file_name=file_info['filename'],
+                            mime="text/markdown",
+                            key=f"download_{doc_type}"
+                        )
+
+
+def render_unified_view():
+    """Render Unified View: Simple documentation viewing (concise/detailed/original)"""
+    st.markdown("### 📊 Unified Documentation View")
+    
+    # Get all documentation sessions
+    sessions = get_generated_documentation_sessions()
+    
+    if not sessions:
+        if enable_progressive:
+            render_empty_state()
+            return
+        else:
+            st.warning("⚠️ No documentation sessions found. Please generate documentation in Stage 1 first.")
+            return
+    
+    # Auto-select latest session if available
+    if "selected_session_id" not in st.session_state:
+        st.session_state["selected_session_id"] = sessions[0]["session_id"] if sessions else None
+    
+    # Session selection
+    st.markdown("#### 📂 Select Documentation Session")
+    session_options = {f"{s['session_id']} ({s['file_count']} files)": s for s in sessions}
+    selected_session_key = st.selectbox(
+        "Choose a documentation generation session:",
+        options=list(session_options.keys()),
+        index=0 if sessions else None,
+        help="Select a session to view its generated documentation files",
+        key="unified_session_selector"
+    )
+    
+    selected_session = session_options[selected_session_key]
+    st.session_state["selected_session_id"] = selected_session["session_id"]
+    
+    if not selected_session.get("files"):
+        st.warning("No files found in this session")
         return
     
-    # Component tabs for comparison
-    comp_tabs = st.tabs([
-        "📝 Code Quality",
-        "📊 Logging",
-        "📚 Documentation",
-        "🧪 Test Coverage",
-        "✅ QA Remarks",
-        "🔒 Security"
-    ])
+    # File selection (simplified - no quality filtering)
+    st.markdown("---")
+    st.markdown("#### 📄 Select Documentation Files")
     
-    component_mapping = {
-        0: 'Code Quality',
-        1: 'Logging',
-        2: 'Documentation',
-        3: 'Test Cases Coverage',
-        4: 'QA Remarks',
-        5: 'Security Vulnerability'
+    selected_files = []
+    file_info_map = {}
+    
+    for file_info in selected_session["files"]:
+        file_key = f"unified_file_{selected_session['session_id']}_{file_info['filename']}"
+        file_info_map[file_key] = file_info
+        
+        is_selected = st.checkbox(
+            f"📄 {file_info['filename']} ({file_info['type']}) - {file_info['size']} bytes",
+            key=file_key
+        )
+        
+        if is_selected:
+            selected_files.append(file_info['path'])
+    
+    # View mode selection (concise/detailed/original)
+    st.markdown("---")
+    st.markdown("#### 👁️ View Mode")
+    view_mode = st.radio(
+        "Choose how to display the documentation:",
+        options=["concise", "detailed", "original"],
+        format_func=lambda x: {
+            "concise": "📋 Concise View",
+            "detailed": "📖 Detailed View", 
+            "original": "📄 Original File"
+        }.get(x, x),
+        help="Concise: summaries | Detailed: full content | Original: raw markdown file",
+        key="unified_view_mode_selector"
+    )
+    
+    # Generate/Update unified view button
+    st.markdown("---")
+    has_unified_view = "unified_view" in st.session_state
+    button_text = "🔄 Update View" if has_unified_view else "🔍 Generate View"
+    
+    if not selected_files:
+        st.info("ℹ️ **Please select at least one documentation file above before generating the view.**")
+    
+    if st.button(
+        button_text, 
+        type="primary", 
+        use_container_width=True,
+        disabled=not selected_files
+    ):
+        if selected_files:
+            with st.spinner("Generating view..." if not has_unified_view else "Updating view..."):
+                if view_mode == "original":
+                    # For original mode, just store file paths
+                    unified_view = {
+                        "file_count": len(selected_files),
+                        "total_size": sum(os.path.getsize(f) for f in selected_files if os.path.exists(f)),
+                        "generated_at": datetime.now().isoformat(),
+                        "view_mode": "original",
+                        "files": selected_files
+                    }
+                else:
+                    unified_view = get_unified_documentation_view(selected_files, view_mode=view_mode)
+                
+                st.session_state["unified_view"] = unified_view
+                st.session_state["unified_view_mode"] = view_mode
+                st.success("✅ View generated!")
+                st.rerun()
+    
+    # Display unified view
+    if "unified_view" in st.session_state:
+        st.markdown("---")
+        st.markdown("#### 📚 Documentation View")
+        
+        unified = st.session_state["unified_view"]
+        current_mode = st.session_state.get("unified_view_mode", unified.get("view_mode", "detailed"))
+        
+        # Summary stats
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Files Included", unified["file_count"])
+        with col2:
+            st.metric("Total Size", f"{unified.get('total_size', 0):,} bytes")
+        with col3:
+            st.metric("View Mode", current_mode.title())
+        
+        # Display content based on mode
+        if current_mode == "original":
+            # Show original files with smaller fonts
+            for filepath in unified.get("files", []):
+                if os.path.exists(filepath):
+                    filename = os.path.basename(filepath)
+                    with st.expander(f"📄 {filename}", expanded=True):
+                        with open(filepath, 'r', encoding='utf-8') as f:
+                            content = f.read()
+                        # Use smaller font styling
+                        st.markdown(f'<div class="markdown-text">{content}</div>', unsafe_allow_html=True)
+        else:
+            # Show unified view sections with smaller fonts
+            for section in unified.get("sections", []):
+                expander_label = f"📄 {section['type'].upper()}: {section['filename']}"
+                with st.expander(expander_label, expanded=True):
+                    if "summary" in section:
+                        # Concise view (CSS handles font sizing)
+                        st.markdown(section["summary"])
+                        st.caption(f"Size: {section['size']} bytes")
+                    elif "content" in section:
+                        # Detailed view (CSS handles font sizing)
+                        st.markdown(section["content"])
+                        st.caption(f"Size: {section['size']} bytes | Lines: {section.get('line_count', 'N/A')}")
+
+
+def render_quality_details(analysis: dict, compact: bool = False):
+    """Render quality analysis details"""
+    rating = analysis.get('rating', 'unknown')
+    scores = analysis.get('scores', {})
+    breakdown = analysis.get('breakdown', {})
+    recommendations = analysis.get('recommendations', [])
+    
+    if not compact:
+        st.markdown(f"**Overall Rating:** {analysis.get('rating_icon', '⚪')} {rating.title()}")
+        st.markdown(f"**Overall Score:** {analysis.get('overall_score', 0):.1%}")
+    
+    # Sub-component scores
+    st.markdown("**Sub-Component Scores:**")
+    
+    score_items = [
+        ('Completeness', scores.get('completeness', 0), breakdown.get('completeness', {}).get('details', {})),
+        ('Quality', scores.get('quality', 0), breakdown.get('quality', {}).get('details', {})),
+        ('Accuracy', scores.get('accuracy', 0), breakdown.get('accuracy', {}).get('details', {})),
+        ('Usability', scores.get('usability', 0), breakdown.get('usability', {}).get('details', {}))
+    ]
+    
+    for name, score, details in score_items:
+        col1, col2 = st.columns([2, 3])
+        with col1:
+            st.markdown(f"**{name}:** {score:.1%}")
+        with col2:
+            st.progress(score)
+        
+        # Show details in expander
+        if details and not compact:
+            with st.expander(f"View {name} Details"):
+                st.json(details)
+    
+    # Recommendations
+    if recommendations:
+        st.markdown("**Recommendations:**")
+        for rec in recommendations:
+            st.info(f"💡 {rec}")
+
+
+def render_review_page():
+    """Render Review Page: Quality scoring, AI recommendations, and review comments"""
+    st.markdown("### 🔍 Review & Quality Assessment")
+    
+    # Get all documentation sessions
+    sessions = get_generated_documentation_sessions()
+    
+    if not sessions:
+        st.warning("⚠️ No documentation sessions found. Please generate documentation in Stage 1 first.")
+        return
+    
+    # Session selection
+    if "review_session_id" not in st.session_state:
+        st.session_state["review_session_id"] = sessions[0]["session_id"] if sessions else None
+    
+    st.markdown("#### 📂 Select Documentation Session")
+    session_options = {f"{s['session_id']} ({s['file_count']} files)": s for s in sessions}
+    selected_session_key = st.selectbox(
+        "Choose a documentation session to review:",
+        options=list(session_options.keys()),
+        index=0 if sessions else None,
+        help="Select a session to review its documentation quality",
+        key="review_session_selector"
+    )
+    
+    selected_session = session_options[selected_session_key]
+    session_id = selected_session["session_id"]
+    st.session_state["review_session_id"] = session_id
+    
+    if not selected_session.get("files"):
+        st.warning("No files found in this session")
+        return
+    
+    # Get quality analysis for all files
+    codebase_path = st.session_state.get("last_codebase_path")
+    file_analyses = {}
+    all_recommendations = []
+    
+    st.markdown("---")
+    st.markdown("#### 📊 Quality Analysis & Scoring")
+    
+    for file_info in selected_session["files"]:
+        analysis = analyze_document_quality(
+            file_info['path'],
+            file_info['type'],
+            codebase_path
+        )
+        file_analyses[file_info['path']] = analysis
+        
+        # Generate AI recommendations
+        recommendations = generate_ai_recommendations(analysis, file_info['type'], file_info['path'])
+        for rec in recommendations:
+            rec['doc_type'] = file_info['type']
+            rec['doc_filename'] = file_info['filename']
+            all_recommendations.append(rec)
+    
+    # Display quality details for each document
+    for file_info in selected_session["files"]:
+        analysis = file_analyses[file_info['path']]
+        rating_html = get_rating_badge_html(analysis['rating'], analysis['rating_icon'])
+        
+        with st.expander(f"📄 {file_info['filename']}", expanded=False):
+            # Display rating badge inside expander
+            st.markdown(rating_html, unsafe_allow_html=True)
+            st.markdown("---")
+            render_quality_details(analysis, compact=False)
+    
+    # AI Recommendations Section
+    st.markdown("---")
+    st.markdown("#### 🤖 AI-Generated Review Recommendations")
+    st.info("Select recommendations you want to include in your review comments. You can also add custom comments below.")
+    
+    # Get existing review comments
+    review_data = get_review_comments(session_id)
+    selected_recs = review_data.get("selected_recommendations", [])
+    
+    # Display recommendations with checkboxes
+    selected_recommendations = []
+    
+    if not all_recommendations:
+        st.info("ℹ️ No AI recommendations generated. All documents meet quality standards.")
+    else:
+        for idx, rec in enumerate(all_recommendations):
+            priority_icon = "🔴" if rec.get('priority') == 'mandatory' else "🟡"
+            priority_label = "Mandatory" if rec.get('priority') == 'mandatory' else "Important"
+            
+            rec_id = f"rec_{session_id}_{idx}"
+            # Use plain text in checkbox label (no markdown)
+            checkbox_label = f"{priority_icon} [{priority_label}] {rec['text']}"
+            is_selected = st.checkbox(
+                checkbox_label,
+                value=rec_id in selected_recs,
+                key=rec_id
+            )
+            
+            if is_selected:
+                selected_recommendations.append({
+                    **rec,
+                    'rec_id': rec_id
+                })
+    
+    # Additional Comments Section
+    st.markdown("---")
+    st.markdown("#### 💬 Additional Review Comments")
+    
+    additional_comments = review_data.get("additional_comments", [])
+    
+    # Add new comment
+    with st.expander("➕ Add New Comment", expanded=False):
+        new_comment_text = st.text_area(
+            "Comment:",
+            placeholder="Enter your review comment here...",
+            key="new_comment_text"
+        )
+        new_comment_priority = st.radio(
+            "Priority:",
+            options=["mandatory", "important"],
+            format_func=lambda x: "🔴 Mandatory" if x == "mandatory" else "🟡 Important",
+            key="new_comment_priority"
+        )
+        
+        if st.button("Add Comment", key="add_comment_btn"):
+            if new_comment_text.strip():
+                additional_comments.append({
+                    "text": new_comment_text.strip(),
+                    "priority": new_comment_priority,
+                    "source": "user",
+                    "added_at": datetime.now().isoformat()
+                })
+                review_data["additional_comments"] = additional_comments
+                save_review_comments(session_id, review_data)
+                st.success("✅ Comment added!")
+                st.rerun()
+    
+    # Display existing additional comments
+    if additional_comments:
+        st.markdown("**Your Comments:**")
+        for idx, comment in enumerate(additional_comments):
+            priority_class = "comment-mandatory" if comment.get('priority') == 'mandatory' else "comment-important"
+            priority_icon = "🔴" if comment.get('priority') == 'mandatory' else "🟡"
+            comment_text = comment["text"].replace('<', '&lt;').replace('>', '&gt;')
+            st.markdown(f'<div class="{priority_class}">{priority_icon} <strong>[{comment.get("priority", "important").title()}]</strong> {comment_text}</div>', unsafe_allow_html=True)
+            
+            # Delete button
+            if st.button("🗑️ Delete", key=f"delete_comment_{idx}"):
+                additional_comments.pop(idx)
+                review_data["additional_comments"] = additional_comments
+                save_review_comments(session_id, review_data)
+                st.rerun()
+    
+    # Reviewer's Comments Summary
+    st.markdown("---")
+    st.markdown("#### 📝 Reviewer's Comments Summary")
+    
+    # Combine selected recommendations and additional comments
+    all_review_comments = []
+    
+    # Add selected recommendations
+    for rec in selected_recommendations:
+        all_review_comments.append({
+            "text": rec['text'],
+            "priority": rec.get('priority', 'important'),
+            "source": "ai",
+            "doc_type": rec.get('doc_type', ''),
+            "category": rec.get('category', 'general')
+        })
+    
+    # Add additional comments
+    for comment in additional_comments:
+        all_review_comments.append(comment)
+    
+    # Display all comments
+    if all_review_comments:
+        mandatory_count = sum(1 for c in all_review_comments if c.get('priority') == 'mandatory')
+        important_count = sum(1 for c in all_review_comments if c.get('priority') == 'important')
+        
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("Mandatory Comments", mandatory_count)
+        with col2:
+            st.metric("Important Comments", important_count)
+        
+        st.markdown("**All Review Comments:**")
+        for comment in all_review_comments:
+            priority_class = "comment-mandatory" if comment.get('priority') == 'mandatory' else "comment-important"
+            priority_icon = "🔴" if comment.get('priority') == 'mandatory' else "🟡"
+            source_badge = "🤖 AI" if comment.get('source') == 'ai' else "👤 User"
+            comment_text = comment["text"].replace('<', '&lt;').replace('>', '&gt;')
+            st.markdown(f'<div class="{priority_class}">{priority_icon} <strong>[{comment.get("priority", "important").title()}]</strong> {source_badge} {comment_text}</div>', unsafe_allow_html=True)
+    else:
+        st.info("No review comments added yet. Select recommendations above or add custom comments.")
+    
+    # Save selected recommendations
+    if st.button("💾 Save Review Comments", key="save_review_comments"):
+        review_data["selected_recommendations"] = [rec['rec_id'] for rec in selected_recommendations]
+        review_data["additional_comments"] = additional_comments
+        save_review_comments(session_id, review_data)
+        st.success("✅ Review comments saved!")
+        st.rerun()
+    
+    # Approval Section
+    st.markdown("---")
+    st.markdown("#### ✅ Review Approval")
+    
+    # Check if there are mandatory comments
+    has_mandatory = any(c.get('priority') == 'mandatory' for c in all_review_comments)
+    
+    if has_mandatory:
+        st.warning("⚠️ **Cannot approve review:** There are mandatory comments that must be resolved first.")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        if st.button("✅ Approve Review", type="primary", use_container_width=True, disabled=has_mandatory):
+            review_data["status"] = "approved"
+            review_data["approved_at"] = datetime.now().isoformat()
+            review_data["approved_by"] = "Reviewer"  # Could be from user session
+            save_review_comments(session_id, review_data)
+            st.success("✅ Review approved!")
+            st.balloons()
+            st.rerun()
+    
+    with col2:
+        if st.button("🔄 Move to Development", use_container_width=True):
+            review_data["status"] = "in_development"
+            save_review_comments(session_id, review_data)
+            st.success("✅ Review moved to development stage!")
+            st.rerun()
+    
+    # Show current status
+    current_status = review_data.get("status", "pending")
+    status_colors = {
+        "approved": "🟢",
+        "in_development": "🟡",
+        "rejected": "🔴",
+        "pending": "⚪"
     }
+    st.info(f"**Current Status:** {status_colors.get(current_status, '⚪')} {current_status.title()}")
+
+
+def render_standards():
+    """Render Standards Page: Manager can edit cline prompt standards and rules"""
+    st.markdown("### ⚙️ Prompt Standards & Rules")
     
-    for idx, tab in enumerate(comp_tabs):
-        component_name = component_mapping[idx]
-        with tab:
-            st.markdown(f"#### {component_name} - Version Trend")
-            
-            component_scores = comparison_data.get(component_name, [])
-            
-            if component_scores:
-                # Prepare data for line chart
-                df = pd.DataFrame(component_scores)
-                df = df.sort_values('date')  # Sort by date ascending
-                
-                # Create line chart
-                fig = px.line(
-                    df,
-                    x='version_name',
-                    y='score',
-                    markers=True,
-                    title=f"{component_name} Score Trend Across Versions",
-                    labels={'version_name': 'Version', 'score': 'Score (%)'},
-                    color_discrete_sequence=['#667eea']
-                )
-                
-                # Add status-based coloring
-                for i, row in df.iterrows():
-                    color = '#10b981' if row['status'] == 'Completed' else '#f59e0b'
-                    fig.add_scatter(
-                        x=[row['version_name']],
-                        y=[row['score']],
-                        mode='markers',
-                        marker=dict(size=12, color=color, symbol='circle'),
-                        name=row['status'],
-                        showlegend=False
-                    )
-                
-                fig.update_layout(
-                    plot_bgcolor='rgba(0,0,0,0)',
-                    paper_bgcolor='rgba(0,0,0,0)',
-                    height=500,
-                    xaxis_title="Version",
-                    yaxis_title="Score (%)",
-                    hovermode='x unified'
-                )
-                
-                st.plotly_chart(fig, width='stretch', key=f"comparison_{component_name}")
-                
-                # Show data table
-                st.markdown("#### 📊 Detailed Data")
-                display_df = df[['version_name', 'date', 'score', 'status']].copy()
-                display_df.columns = ['Version', 'Date', 'Score (%)', 'Status']
-                st.dataframe(display_df, width='stretch', hide_index=True)
-                
-                # Statistics
-                col1, col2, col3, col4 = st.columns(4)
-                with col1:
-                    st.metric("Average Score", f"{df['score'].mean():.1f}%")
-                with col2:
-                    st.metric("Highest Score", f"{df['score'].max():.1f}%")
-                with col3:
-                    st.metric("Lowest Score", f"{df['score'].min():.1f}%")
-                with col4:
-                    trend = "📈 Improving" if len(df) > 1 and df['score'].iloc[-1] > df['score'].iloc[0] else "📉 Declining" if len(df) > 1 else "➡️ Stable"
-                    st.metric("Trend", trend)
-            else:
-                st.info(f"No historical data available for {component_name}")
+    st.markdown("""
+    <div class="info-box">
+        <strong>How it works:</strong><br>
+        1. Review current cline prompt standards and rules<br>
+        2. Edit prompts for different documentation types<br>
+        3. Update rules and settings<br>
+        4. Save changes to be used in future documentation generation
+    </div>
+    """, unsafe_allow_html=True)
+    
+    # Get current standards
+    standards = get_cline_prompt_standards()
+    
+    st.markdown("---")
+    st.markdown("#### 📋 Current Standards")
+    
+    # Display current version and last updated
+    col1, col2 = st.columns(2)
+    with col1:
+        st.metric("Version", standards.get("version", "1.0"))
+    with col2:
+        last_updated = standards.get("last_updated", "Unknown")
+        st.metric("Last Updated", datetime.fromisoformat(last_updated).strftime("%Y-%m-%d %H:%M") if "T" in last_updated else last_updated)
+    
+    # Rules section
+    st.markdown("---")
+    st.markdown("#### 📜 General Rules")
+    
+    rules = standards.get("rules", [])
+    new_rules = st.text_area(
+        "Rules (one per line):",
+        value="\n".join(rules),
+        height=150,
+        help="Enter rules that cline should follow when generating documentation"
+    )
+    
+    # Prompts section
+    st.markdown("---")
+    st.markdown("#### 💬 Documentation Type Prompts")
+    
+    prompts = standards.get("prompts", {})
+    edited_prompts = {}
+    
+    for doc_type in DEFAULT_DOC_TYPES:
+        st.markdown(f"**{doc_type.upper()}**")
+        edited_prompts[doc_type] = st.text_area(
+            f"Prompt for {doc_type}:",
+            value=prompts.get(doc_type, ""),
+            height=100,
+            key=f"prompt_{doc_type}",
+            help=f"Custom prompt for generating {doc_type} documentation"
+        )
+    
+    # Settings section
+    st.markdown("---")
+    st.markdown("#### ⚙️ Settings")
+    
+    settings = standards.get("settings", {})
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        include_code_examples = st.checkbox(
+            "Include Code Examples",
+            value=settings.get("include_code_examples", True),
+            help="Whether to include code examples in generated documentation"
+        )
+        include_diagrams = st.checkbox(
+            "Include Diagrams",
+            value=settings.get("include_diagrams", True),
+            help="Whether to include diagrams in generated documentation"
+        )
+    
+    with col2:
+        detail_level = st.selectbox(
+            "Detail Level",
+            options=["basic", "standard", "comprehensive"],
+            index=["basic", "standard", "comprehensive"].index(settings.get("detail_level", "comprehensive")),
+            help="Level of detail in generated documentation"
+        )
+        language = st.selectbox(
+            "Language",
+            options=["en", "es", "fr", "de", "zh"],
+            index=["en", "es", "fr", "de", "zh"].index(settings.get("language", "en")),
+            help="Language for generated documentation"
+        )
+    
+    # Save button
+    st.markdown("---")
+    if st.button("💾 Save Standards & Rules", type="primary", use_container_width=True):
+        updated_standards = {
+            "version": standards.get("version", "1.0"),
+            "rules": [r.strip() for r in new_rules.split("\n") if r.strip()],
+            "prompts": edited_prompts,
+            "settings": {
+                "include_code_examples": include_code_examples,
+                "include_diagrams": include_diagrams,
+                "detail_level": detail_level,
+                "language": language
+            }
+        }
+        
+        save_cline_prompt_standards(updated_standards)
+        st.success("✅ Standards and rules saved successfully!")
+        st.rerun()
+    
+    # Preview current standards as JSON
+    st.markdown("---")
+    with st.expander("🔍 View Standards as JSON"):
+        st.json(standards)
+
 
 def main():
     # Header
-    st.markdown('<div class="main-header">📊 Manager Review Dashboard</div>', unsafe_allow_html=True)
+    st.markdown('<div class="main-header">📚 DocuGen Studio</div>', unsafe_allow_html=True)
+    st.caption("Documentation Generation & Review Platform")
     
-    # Sidebar filters
+    # Sidebar
     with st.sidebar:
-        st.header("🔍 Filters")
-        date_range = st.date_input(
-            "Date Range",
-            value=(datetime.now().date(), datetime.now().date()),
-            key="date_filter"
-        )
+        st.header("📚 Navigation")
+        
+        # Quick stats
+        st.markdown("### 📊 Quick Stats")
+        sessions = get_generated_documentation_sessions()
+        total_sessions = len(sessions)
+        total_files = sum(s["file_count"] for s in sessions)
+        
+        st.metric("Total Sessions", total_sessions)
+        st.metric("Total Files", total_files)
+        
+        if sessions:
+            latest_session = sessions[0]
+            st.metric("Latest Session", latest_session["session_id"])
+            
+            # Quality summary
+            codebase_path = st.session_state.get("last_codebase_path")
+            quality_summary = get_session_quality_summary(latest_session["files"], codebase_path)
+            st.markdown("---")
+            st.markdown("### 📊 Quality Metrics")
+            st.metric("Overall Rating", quality_summary['overall_rating'].title())
+            st.metric("Average Score", f"{quality_summary['overall_score']:.1%}")
         
         st.markdown("---")
-        st.markdown("### 📈 Quick Stats")
-        
-        # Calculate stats from versions
-        versions = get_review_versions()
-        total_versions = len(versions)
-        pending = len([v for v in versions if v.get('status') in ['Pending Review', 'In Review']])
-        completed = len([v for v in versions if v.get('status') == 'Completed'])
-        avg_score = sum(v.get('overall_score', 0) for v in versions) / total_versions if total_versions > 0 else 0
-        
-        st.metric("Total Versions", total_versions)
-        st.metric("Pending Reviews", pending)
-        st.metric("Completed", completed)
-        st.metric("Avg. Score", f"{avg_score:.1f}%")
-        
-        # Progress indicator
-        st.markdown("---")
-        st.markdown("### 📊 Overall Progress")
-        completion_rate = ((total_versions - pending) / total_versions * 100) if total_versions > 0 else 0
-        st.progress(completion_rate / 100)
-        st.caption(f"{completion_rate:.1f}% Complete")
+        st.markdown("### ℹ️ About")
+        st.info("""
+        This dashboard helps you:
+        1. Generate documentation using LLM
+        2. Review and unify documentation
+        3. Manage prompt standards
+        """)
     
-    # Main tabs
-    tab1, tab2 = st.tabs(["🔍 Current Review", "📊 Historical Comparison"])
-    
-    with tab1:
-        # Get latest version under review
-        latest_version = get_latest_review_version()
-        
-        if latest_version:
-            render_current_review(latest_version)
+    # Determine active tab based on default landing page and progressive disclosure
+    if "active_tab" not in st.session_state:
+        if default_landing == "unified_view" and sessions:
+            st.session_state["active_tab"] = "unified_view"
         else:
-            st.warning("No version is currently under review.")
-            st.info("All versions have been completed or no versions are available.")
+            st.session_state["active_tab"] = "stage1"
     
-    with tab2:
-        render_historical_comparison()
+    # Main tabs for different stages
+    tab1, tab2, tab3, tab4 = st.tabs([
+        "📁 Stage 1: Generate Docs",
+        "📊 Unified View",
+        "🔍 Review",
+        "⚙️ Standards"
+    ])
+    
+    # Render based on active tab preference
+    if st.session_state.get("active_tab") == "unified_view":
+        with tab2:
+            render_unified_view()
+        with tab1:
+            render_stage1_documentation_generation()
+        with tab3:
+            render_review_page()
+        with tab4:
+            render_standards()
+    else:
+        with tab1:
+            render_stage1_documentation_generation()
+        with tab2:
+            render_unified_view()
+        with tab3:
+            render_review_page()
+        with tab4:
+            render_standards()
     
     # Footer
     st.markdown("---")
     st.markdown(
         "<div style='text-align: center; color: #666; padding: 2rem;'>"
-        "Manager Review Dashboard v1.0 | All recommendations are tracked and saved"
+        f"DocuGen Studio {config.get('app.version', '2.0')} | LLM-powered documentation"
         "</div>",
         unsafe_allow_html=True
     )
 
-if __name__ == "__main__":
-    main()
 
+if __name__ == "__main__":
+    ensure_directories()
+    main()
